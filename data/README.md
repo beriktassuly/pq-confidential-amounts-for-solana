@@ -34,6 +34,6 @@ cargo +1.97.1 run --locked --release --manifest-path devnet/client/Cargo.toml --
   recover public "$(jq -r .program_id devnet/deployment.json)" "$(jq -r .receiver devnet/deployment.json)" h3-public.json
 ```
 
-The client reads the receiver's history from the public devnet RPC and runs the checks in [`devnet/PROTOCOL.md`](../devnet/PROTOCOL.md#recovery-h3). It paces public requests at one per second, so a run takes several minutes. Compare `h3-public.json` with `devnet/recover/2026-12-03/recover-public.json`: the verdict and the credits should match; timings and call counts will differ.
+The client reads the receiver's history from the public devnet RPC and runs the checks in [`devnet/PROTOCOL.md`](../devnet/PROTOCOL.md#recovery-h3). It paces public requests at one per second, so a run takes several minutes. Compare `h3-public.json` with `devnet/recover/2026-12-03/recover-public.json`: the verdict, the numbers of credits found and opened, the digest and the aggregate should match. The archived output does not list individual credits; timings and call counts will differ.
 
 This works for as long as devnet keeps the receiver's history and the receiver does not apply its pending credits.
