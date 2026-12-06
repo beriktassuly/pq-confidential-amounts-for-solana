@@ -435,7 +435,7 @@ On devnet, a client of release v0.1.0 recovered and opened 200 of 200 pending cr
 
 `max_pending` limits the Deposit and Transfer records in the pending log. An adversary can fill it; honest senders then get `PendingFull` until the owner seals. A junk credit needs no value: any amount, including zero, with a ciphertext that does not open will do. What it costs the adversary is one transaction per record, each with a range proof.
 
-The owner's answer is `SealPending`, which empties the pending log in one instruction, followed by chunked processing. The measured ratio is the defence: one receiver transaction returns the records of 26 different sources when it also seals, and of 27 when the sealed bucket is ready, at 2,554 compute units per returned record, while each junk credit is one sender transaction of 204,273 compute units ([MEASUREMENTS.md](MEASUREMENTS.md#h5-chunk-capacity-and-cost)). The adversary pays at least 26 transactions for each one of the receiver's. Its junk also comes back to it, so the receiver holds nothing of the adversary's afterwards.
+The owner's answer is `SealPending`, which empties the pending log in one instruction, followed by chunked processing. The measured ratio is the defence: one receiver transaction returns the records of 26 different sources when it also seals, and of 27 when the sealed bucket is ready, at 2,554 compute units per returned record, while each junk credit is one sender transaction of 204,323 compute units ([MEASUREMENTS.md](MEASUREMENTS.md#h5-chunk-capacity-and-cost)). The adversary pays at least 26 transactions for each one of the receiver's. Its junk also comes back to it, so the receiver holds nothing of the adversary's afterwards.
 
 Two limits. `max_pending` bounds only Deposit and Transfer records: `InitAccount` accepts values from 1 to 256 (Section 8.6), and Returns are not counted. And sealing requires the previous sealed bucket to be finished, so an owner that leaves a sealed bucket half processed cannot seal again until it completes it.
 
@@ -616,15 +616,15 @@ All figures are from [MEASUREMENTS.md](MEASUREMENTS.md), on the prototype with m
 | | Measured |
 | --- | --- |
 | Account state | 456 bytes |
-| Transfer: instruction data | 1,325 bytes |
-| Transfer: whole v1 transaction with the range proof | 2,677 bytes of 4,096 |
-| Transfer: compute | 204,273 CU, of which 200,000 are the native range proof |
-| Apply | 1,755 CU |
-| Seal | 1,096 CU |
+| Transfer: instruction data | 1,333 bytes |
+| Transfer: whole v1 transaction with the range proof | 2,685 bytes of 4,096 |
+| Transfer: compute | 204,323 CU, of which 200,000 are the native range proof |
+| Apply | 1,757 CU |
+| Seal | 1,097 CU |
 | Process, per accepted record (marginal) | 884.1 CU |
 | Process, per returned record (marginal) | 2,554.1 CU |
 | Records from distinct sources per Process transaction | 27; 26 together with Seal |
-| Withdraw with proof / full withdrawal without | 115,448 CU / 3,845 CU |
+| Withdraw with proof / full withdrawal without | 115,449 CU / 3,846 CU |
 | X-Wing encapsulation + decapsulation, client | 0.514 ms p50 native; 0.829 ms p50 WASM under Node.js (timing, not enforced) |
 
 The cost of the construction, relative to a transfer that carries only a commitment and a range proof, is the 1,120-byte ciphertext and the program's own hashing and point arithmetic, the difference between the two compute figures of the transfer. The range proof dominates compute. The price of having no ciphertext-validity proof is paid only when something is excluded, and then by the receiver, at the rate above.

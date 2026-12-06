@@ -13,7 +13,7 @@ Refutation thresholds were fixed before measuring. Method changes made after dat
 | | Hypothesis | Refuted if | Measured | Status |
 | --- | --- | --- | --- | --- |
 | H0 | Syscall prices | deviation > 10% | 0% | Confirmed (source comparison) |
-| H1 | TransferPq in one v1 | > 4,096 B | 2,677 B | Confirmed |
+| H1 | TransferPq in one v1 | > 4,096 B | 2,685 B | Confirmed |
 | H2 | Proofs over bare commitments | a proof type fails | all work; identity not representable | Confirmed with limit (S16) |
 | H3 | Recovery from RPC history | any of 200 credits missing or a check fails | 200 of 200 on both RPCs at 61 h | Confirmed on devnet |
 | H4 | Send → finalized | median of lower bounds > 1 s; confirmed if median of upper bounds ≤ 1 s | public 615–929 ms; Helius 682–1,057 ms | Confirmed on public; undetermined on Helius |
@@ -35,13 +35,15 @@ The estimates were compared by hand with [Agave `a2033000`](https://github.com/a
 
 | | Estimate | Measured |
 | --- | ---: | ---: |
-| TransferPq data | ≈1,327 B | 1,325 B |
-| v1 transaction: U128 proof + TransferPq, Ed25519 | ≈2,690 B | 2,677 B |
-| same with a 666 B signature (Falcon-512 substitution) | ≈3,292 B | 3,279 B |
+| TransferPq data | ≈1,327 B | 1,333 B |
+| v1 transaction: U128 proof + TransferPq, Ed25519 | ≈2,690 B | 2,685 B |
+| same with a 666 B signature (Falcon-512 substitution) | ≈3,292 B | 3,287 B |
 
-The signature substitution is computed, not executed. With it, 817 B of the 4,096 B limit remain. It replaces the 64-byte signature only. A Falcon-512 public key is 897 B; if a future transaction format had to carry it next to the signature, the total would exceed the limit.
+The signature substitution is computed, not executed. With it, 809 B of the 4,096 B limit remain. It replaces the 64-byte signature only. A Falcon-512 public key is 897 B; if a future transaction format had to carry it next to the signature, the total would exceed the limit.
 
-The native U128 proof is 1,001 B of data and 200,000 CU; the whole transfer costs 204,273 CU.
+The native U128 proof is 1,001 B of data and 200,000 CU; the whole transfer costs 204,323 CU.
+
+The estimates were made for v0.1.0, which had no `src_inc` field; v0.2.0 adds its 8 bytes. v0.1.0 measured 1,325 B of data, 2,677 B and 3,279 B for the two transactions, and 204,273 CU.
 
 ## H2: native proofs over bare Pedersen commitments
 
@@ -58,8 +60,8 @@ The native U128 proof is 1,001 B of data and 200,000 CU; the whole transfer cost
 
 | S16 path | CU |
 | --- | ---: |
-| full withdrawal, identity remainder, no proof | 3,845 |
-| partial withdrawal with U64 | 115,448 (111,000 native) |
+| full withdrawal, identity remainder, no proof | 3,846 |
+| partial withdrawal with U64 | 115,449 (111,000 native) |
 
 Tests check the specific error code for each rejection: a full withdrawal with a non-zero opening and no proof, and a partial withdrawal without a proof (both `RangeProofUnavailable`); a zero withdrawal (`ZeroWithdraw`); a transfer with identity `C` (`IdentityCredit`). A client test forces `x = b`, `r = r_b` on the first attempt and checks that a fresh nonce yields an openable credit. The program-side rejection of an identity remainder in TransferPq (`IdentityRemainder`) is tested with a credit equal to the whole balance.
 
@@ -194,7 +196,7 @@ Additional checks reject a credit after replacing the commitment, the receiver, 
 
 The test checks one thing exactly: for both candidate sequences there are blindings that match every disclosed logarithm. This is the perfect hiding of the commitments, checked on 10,000 transcripts.
 
-The test also runs one fixed distinguisher: a bit of a SHA-256 hash over all PedKEM credit and owner fields, the disclosed logarithms and the static and ephemeral X25519 secrets. Over 10,000 trials it guessed right 4,982 times (49.82%), within ±1.5 pp of chance. A hash bit is at chance whatever the transcript contains, so this number guards the test harness only. It is not evidence that `ct`, `enc`, `ae` and the anchors hide the amounts; that rests on the assumptions listed in [SPEC.md](SPEC.md#security-considerations). Native range-proof bytes are not modelled.
+The test also runs one fixed distinguisher: a bit of a SHA-256 hash over all PedKEM credit and owner fields, the disclosed logarithms and the static and ephemeral X25519 secrets. Over 10,000 trials it guessed right 5,024 times (50.24%), within ±1.5 pp of chance (4,982 on v0.1.0). A hash bit is at chance whatever the transcript contains, so this number guards the test harness only. It is not evidence that `ct`, `enc`, `ae` and the anchors hide the amounts; that rests on the assumptions listed in [SPEC.md](SPEC.md#security-considerations). Native range-proof bytes are not modelled.
 
 A separate test reproduces both sides of the X25519 exchange and builds a candidate with the same X25519 half and an independent ML-KEM secret; it does not open the original credit.
 
@@ -220,26 +222,28 @@ Whole signed transaction, including the native proof or Seal where present. Data
 
 | Path | CU | Data, B | v1, B |
 | --- | ---: | ---: | ---: |
-| InitAccount | 1,574 | 45 | 294 |
-| DepositPq | 4,250 | 9 | 258 |
-| TransferPq + U128 | 204,273 | 1,325 | 2,677 |
-| ApplyPendingPq | 1,755 | 121 | 370 |
-| SealPending | 1,096 | 1 | 250 |
+| InitAccount | 1,581 | 45 | 294 |
+| DepositPq | 4,258 | 9 | 258 |
+| TransferPq + U128 | 204,323 | 1,333 | 2,685 |
+| ApplyPendingPq | 1,757 | 121 | 370 |
+| SealPending | 1,097 | 1 | 250 |
 | Process, 1 accept | 2,886 | 179 | 428 |
 | Process, 27 accepts | 25,872 | 1,846 | 2,095 |
 | Process, mixed chunk | 5,265 | 284 | 566 |
 | Process, 1 return to live source | 3,893 | 220 | 502 |
 | Process, 27 returns to live sources | 70,299 | 2,953 | 4,093 |
-| Seal + Process, 26 returns | 68,843 | 2,848 | 3,963 |
+| Seal + Process, 26 returns | 68,844 | 2,848 | 3,963 |
 | Process, parked: source closed | 3,622 | 220 | 502 |
 | Process, parked: source recreated | 3,696 | 220 | 502 |
 | Process, parked: Return excluded | 3,378 | 220 | 469 |
 | Process, Deposit exclusion rejected | 1,870 | 220 | 469 |
-| WithdrawPq + U64 | 115,448 | 89 | 1,344 |
-| WithdrawPq, identity remainder | 3,845 | 89 | 338 |
+| WithdrawPq + U64 | 115,449 | 89 | 1,344 |
+| WithdrawPq, identity remainder | 3,846 | 89 | 338 |
 | SetMode | 593 | 2 | 218 |
 
 ## Test strength
+
+Mutation testing, the 10,000-sequence state-machine run and the 300 s fuzzing run below were last done on v0.1.0. On v0.2.0 the CI checks pass: host tests, SBF tests, four property cases per run and 20 s of fuzzing.
 
 - **Exact failure causes.** Every negative test checks the instruction index and the specific `PedxError` code. For example, a chunk that does not fold to the cursor gives `ChunkDigest` (6016); an excluded Transfer whose source is missing or read-only gives `MissingReturnSource` (6018) or `ReturnSourceReadOnly` (6019). Codes 6000–6028 are checked for stability and uniqueness.
 - **Mutation testing** (`cargo-mutants` 27.1.0, weekly):
