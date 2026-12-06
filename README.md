@@ -95,7 +95,7 @@ Environment: LiteSVM 0.18.2 with the Agave 4.3.2 runtime, SBPF v3, v1 transactio
 
 Key numbers: TransferPq data 1,333 B; transfer 204,323 CU, of which 200,000 is the native U128 check; account state 456 B.
 
-Test strength (last full runs on v0.1.0): 171 mutants in the wire parser and the host-testable program functions, of which 8 did not compile and the other 163 were caught; 10,000 state-machine sequences per weekly run; 72.9 M fuzz inputs on the wire parser. Scope and gaps: [MEASUREMENTS.md](MEASUREMENTS.md#test-strength).
+Test strength: 173 mutants in the wire parser and the host-testable program functions, of which 8 did not compile and the other 165 were caught; 10,000 state-machine sequences per weekly run; 72.9 M fuzz inputs on the wire parser (v0.1.0). Scope and gaps: [MEASUREMENTS.md](MEASUREMENTS.md#test-strength).
 
 ## Limitations
 

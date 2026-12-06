@@ -39,7 +39,9 @@ The estimates were compared by hand with [Agave `a2033000`](https://github.com/a
 | v1 transaction: U128 proof + TransferPq, Ed25519 | ≈2,690 B | 2,685 B |
 | same with a 666 B signature (Falcon-512 substitution) | ≈3,292 B | 3,287 B |
 
-The signature substitution is computed, not executed. With it, 809 B of the 4,096 B limit remain. It replaces the 64-byte signature only. A Falcon-512 public key is 897 B; if a future transaction format had to carry it next to the signature, the total would exceed the limit.
+The signature substitution is computed, not executed. With it, 809 B of the 4,096 B limit remain. It replaces the 64-byte signature only. A Falcon-512 public key is 897 B; if a future transaction format had to carry it next to the signature, the total would exceed the limit. Solana plans to register post-quantum recovery keys in advance, in a native program ([Solana Foundation, 3 December 2026](https://solana.com/news/solana-is-going-post-quantum)), so the key need not travel with the transaction.
+
+Other candidate schemes fit less well. With an ML-DSA-44 signature (2,420 B) the same transaction would take 2,685 − 64 + 2,420 = 5,041 B, over the limit. Moving the 1,001 B range proof to a context-state account written by a separate transaction, as Token-2022 does, would bring it to about 4,070 B, just under the limit. An SLH-DSA-128s signature (7,856 B) exceeds the limit on its own. Neither case was measured.
 
 The native U128 proof is 1,001 B of data and 200,000 CU; the whole transfer costs 204,323 CU.
 
@@ -243,22 +245,13 @@ Whole signed transaction, including the native proof or Seal where present. Data
 
 ## Test strength
 
-Mutation testing, the 10,000-sequence state-machine run and the 300 s fuzzing run below were last done on v0.1.0. On v0.2.0 the CI checks pass: host tests, SBF tests, four property cases per run and 20 s of fuzzing.
+Mutation testing and the 10,000-sequence state-machine run below were repeated on v0.2.0. The 300 s fuzzing run was last done on v0.1.0; on v0.2.0, CI fuzzes for 20 s on every change.
 
 - **Exact failure causes.** Every negative test checks the instruction index and the specific `PedxError` code. For example, a chunk that does not fold to the cursor gives `ChunkDigest` (6016); an excluded Transfer whose source is missing or read-only gives `MissingReturnSource` (6018) or `ReturnSourceReadOnly` (6019). Codes 6000–6028 are checked for stability and uniqueness.
-- **Mutation testing** (`cargo-mutants` 27.1.0, weekly):
-
-  | Suite | Total | Caught | Unviable | Survived |
-  | --- | ---: | ---: | ---: | ---: |
-  | wire parser and codes | 43 | 39 | 4 | 0 |
-  | program, host-tested functions | 126 | 122 | 4 | 0 |
-  | transfer and withdraw, whole functions | 2 | 2 | 0 | 0 |
-  | **Total** | **171** | **163** | **8** | **0** |
-
-  Unviable mutants do not compile (e.g. `RefMut` constructors, `Default` on parser outputs, `std` in a `no_std` crate).
-- **State machine** (proptest, SBF in LiteSVM, three owners): 10,000 sequences of 19–48 steps in 10 weekly shards. Inputs include garbage `ct`/`enc`, changed records, reordered records and prefixes, and replays of signed transactions (`AlreadyProcessed`). After every step: transition status, public balances, openings of all aggregates, sums, cursor, digests, counters, owner `ae` and anchors.
+- **Mutation testing** (`cargo-mutants` 27.1.0, weekly). Three suites: the wire parser and error codes, the host-tested program functions, and `transfer_pq` and `withdraw_pq` replaced as whole functions. On v0.2.0: 173 mutants, 165 caught, 8 unviable, 0 survived ([run](https://github.com/beriktassuly/pq-confidential-amounts-for-solana/actions/runs/47690915973)); on v0.1.0: 171, 163, 8, 0. Unviable mutants do not compile (e.g. `RefMut` constructors, `Default` on parser outputs, `std` in a `no_std` crate).
+- **State machine** (proptest, SBF in LiteSVM, three owners): 10,000 sequences of 19–48 steps in 10 weekly shards; on v0.2.0 in [this run](https://github.com/beriktassuly/pq-confidential-amounts-for-solana/actions/runs/47690919585). Inputs include garbage `ct`/`enc`, changed records, reordered records and prefixes, and replays of signed transactions (`AlreadyProcessed`). After every step: transition status, public balances, openings of all aggregates, sums, cursor, digests, counters, owner `ae` and anchors.
 - **Host tests:** 400 random buckets peeled by random chunks from the end; value leaving sealed appears exactly once in `available`, parked, or the sender's pending.
-- **Fuzzing** (`cargo-fuzz` 0.13.2, real `Instruction::parse`): 72,868,094 inputs in 301 s without a failure; CI runs 20 s per PR and 300 s weekly.
+- **Fuzzing** (`cargo-fuzz` 0.13.2, real `Instruction::parse`): 72,868,094 inputs in 301 s without a failure on v0.1.0; CI runs 20 s per PR and 300 s weekly.
 
 **Not covered.**
 
