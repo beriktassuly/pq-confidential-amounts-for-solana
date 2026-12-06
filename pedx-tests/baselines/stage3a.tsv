@@ -3,7 +3,7 @@ init                                     1581    45                      294
 deposit                                  4258    9                       258
 transfer_u128                            204323  1333                    2685
 apply                                    1757    121                     370
-seal                                     1096    1                       250
+seal                                     1097    1                       250
 process_accept_one                       2886    179                     428
 process_accept_27                        25872   1846                    2095
 process_mixed                            5265    284                     566
