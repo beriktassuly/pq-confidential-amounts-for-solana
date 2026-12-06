@@ -1,0 +1,103 @@
+{
+  "calls": 1823,
+  "failures": 7,
+  "history": [
+    {
+      "age": "1h",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 475985270,
+      "estimated_slot": 475985270,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    },
+    {
+      "age": "1d",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 475597214,
+      "estimated_slot": 475597214,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    },
+    {
+      "age": "2d",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 475192286,
+      "estimated_slot": 475192286,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    },
+    {
+      "age": "7d",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 473167646,
+      "estimated_slot": 473167646,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    },
+    {
+      "age": "30d",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 463854302,
+      "estimated_slot": 463854302,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    },
+    {
+      "age": "90d",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 439558622,
+      "estimated_slot": 439558622,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    },
+    {
+      "age": "180d",
+      "block_available": false,
+      "block_error": "RPC rejected request with code 429",
+      "block_slot": null,
+      "estimated_slot": 403115102,
+      "skipped": [],
+      "transaction_available": null,
+      "transaction_error": null
+    },
+    {
+      "age": "1y",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 328203422,
+      "estimated_slot": 328203422,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    }
+  ],
+  "lag_samples": 600,
+  "mean_slot_seconds": 0.21337126600284495,
+  "mode": "batch",
+  "processed_minus_confirmed": {
+    "median_seconds": 0.21337126600284495,
+    "median_slots": 1.0,
+    "p99_seconds": 0.4267425320056899,
+    "p99_slots": 2
+  },
+  "processed_minus_finalized": {
+    "median_seconds": 0.21337126600284495,
+    "median_slots": 1.0,
+    "p99_seconds": 0.4267425320056899,
+    "p99_slots": 2
+  },
+  "provider": "public",
+  "retries": 6
+}

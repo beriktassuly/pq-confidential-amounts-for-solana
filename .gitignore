@@ -1,0 +1,5 @@
+/target/
+# Devnet keys and RPC credentials never enter the repository.
+*.keypair.json
+/devnet/secrets/
+.env

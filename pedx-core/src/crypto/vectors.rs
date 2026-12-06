@@ -1,0 +1,214 @@
+use super::*;
+use crate::journal::{self, Domain, HashLog};
+use std::fmt::Write;
+
+fn field<const N: usize>(line: &str, name: &str) -> [u8; N] {
+    let (label, encoded) = line.split_once(' ').unwrap();
+    assert_eq!(label, name);
+    let mut bytes = [0; N];
+    hex::decode_to_slice(encoded, &mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn official_x_wing_draft_11_vectors() {
+    let lines: Vec<_> = include_str!("../../vectors/x-wing-draft-11.txt")
+        .lines()
+        .filter(|line| !line.is_empty())
+        .collect();
+    assert_eq!(lines.len(), 3 * 5);
+    for vector in lines.chunks_exact(5) {
+        let dk = DecapsulationKey::from(field::<32>(vector[0], "seed"));
+        let eseed = field::<64>(vector[1], "eseed");
+        let ek = dk.encapsulation_key();
+        assert_eq!(ek.to_bytes().0, field::<1216>(vector[2], "ek"));
+        let (ct, ss) = ek.encapsulate_deterministic(&eseed.into());
+        assert_eq!(ct.0, field::<1120>(vector[3], "ct"));
+        assert_eq!(ss.0, field::<32>(vector[4], "ss"));
+        assert_eq!(dk.decapsulate(&ct), ss);
+    }
+}
+
+#[test]
+#[allow(deprecated)]
+fn official_ml_kem_768_keygen_vectors() {
+    use ml_kem::{ml_kem_768::DecapsulationKey, ExpandedKeyEncoding};
+    let lines: Vec<_> = include_str!("../../vectors/ml-kem-768-keygen.txt")
+        .lines()
+        .filter(|line| !line.is_empty())
+        .collect();
+    assert_eq!(lines.len(), 3 * 5);
+    for vector in lines.chunks_exact(5) {
+        let mut seed = [0; 64];
+        seed[..32].copy_from_slice(&field::<32>(vector[1], "d"));
+        seed[32..].copy_from_slice(&field::<32>(vector[2], "z"));
+        let dk = DecapsulationKey::from_seed(seed.into());
+        assert_eq!(
+            dk.encapsulation_key().to_bytes().0,
+            field::<1184>(vector[3], "ek"),
+            "{}",
+            vector[0]
+        );
+        assert_eq!(
+            dk.to_expanded_bytes().0,
+            field::<2400>(vector[4], "dk"),
+            "{}",
+            vector[0]
+        );
+    }
+}
+
+#[test]
+#[allow(deprecated)]
+fn official_ml_kem_768_encapsulation_vectors() {
+    use ml_kem::{
+        ml_kem_768::{DecapsulationKey, EncapsulationKey},
+        ExpandedKeyEncoding,
+    };
+    let lines: Vec<_> = include_str!("../../vectors/ml-kem-768-encap.txt")
+        .lines()
+        .filter(|line| !line.is_empty())
+        .collect();
+    assert_eq!(lines.len(), 3 * 6);
+    for vector in lines.chunks_exact(6) {
+        let ek = EncapsulationKey::new(&field::<1184>(vector[1], "ek").into()).unwrap();
+        let dk =
+            DecapsulationKey::from_expanded_bytes(&field::<2400>(vector[2], "dk").into()).unwrap();
+        let coins = field::<32>(vector[3], "m");
+        let (ct, ss) = ek.encapsulate_deterministic(&coins.into());
+        assert_eq!(ct.0, field::<1088>(vector[4], "c"), "{}", vector[0]);
+        assert_eq!(ss.0, field::<32>(vector[5], "k"), "{}", vector[0]);
+        assert_eq!(dk.decapsulate(&ct), ss, "{}", vector[0]);
+    }
+}
+
+#[test]
+fn pedx_protocol_vector() {
+    let vectors = make_pedx_vectors();
+    let expected = include_str!("../../vectors/pedx-protocol.txt");
+    assert_eq!(vectors, expected);
+}
+
+fn make_pedx_vectors() -> String {
+    let keys = RootKeys::derive(&std::array::from_fn(|i| i as u8));
+    let channel = Channel {
+        mint: [0x11; 32],
+        src: [0x22; 32],
+        dst: [0x33; 32],
+        version: 7,
+    };
+    let rho = [0x44; 64];
+    let nonce = [0x55; 16];
+    let rx = keys.receiver_key(channel.version);
+    let ek = rx.public_key();
+    let available = Pedersen::with(101u64, &PedersenOpening::new(Scalar::from(1001u64)));
+    let payment = Payment {
+        channel: &channel,
+        receiver_key: &ek,
+        available: &available,
+        amount: 67,
+        out_counter: 5,
+    };
+    let prepared = keys
+        .encrypt_with_entropy(&payment, |bytes| {
+            bytes[..64].copy_from_slice(&rho);
+            bytes[64..].copy_from_slice(&nonce);
+            Ok(())
+        })
+        .unwrap();
+    let credit = prepared.envelope;
+    let opening = prepared.opening;
+    let eseed = keys.encapsulation_seed(&channel, &nonce, &opening);
+    let (direct_ct, ss) =
+        rx.0.encapsulation_key()
+            .encapsulate_deterministic(&eseed.into());
+    let key = channel_key(&ss.0, &channel, &credit.commitment, &nonce);
+    assert_eq!(credit.ct, direct_ct.0);
+    assert_eq!(rx.open_credit(&channel, &credit), Some(opening.clone()));
+    let owner = keys
+        .owner_write(&channel.mint, &channel.dst, 8, &opening)
+        .unwrap();
+    let salt = keys.balance_salt(&channel.mint, &channel.dst, 9);
+    let owner_pad = keys.balance_mask(&channel.mint, &channel.dst, 9, &credit.commitment);
+
+    let incarnation = 0x1020_3040_5060_7080u64.to_le_bytes();
+    let deposit_rest = journal::deposit_rest(13);
+    let transfer_rest = journal::transfer_rest(&credit.ct, &credit.enc, &nonce, &credit.anchor);
+    let deposit_meta = journal::meta(
+        journal::DEPOSIT_KIND,
+        &channel.dst,
+        &incarnation,
+        &deposit_rest,
+    );
+    let transfer_meta = journal::meta(
+        journal::TRANSFER_KIND,
+        &channel.src,
+        &incarnation,
+        &transfer_rest,
+    );
+    let return_meta = journal::meta(
+        journal::RETURN_KIND,
+        &channel.dst,
+        &incarnation,
+        &transfer_meta,
+    );
+    let mut log = HashLog::empty(Domain::Pending, &channel.dst, &incarnation, 42);
+    let genesis = log.digest;
+    log.append(
+        Domain::Pending,
+        points::public_commitment(13).unwrap(),
+        deposit_meta,
+    )
+    .unwrap();
+    let append_1 = log.digest;
+    log.append(Domain::Pending, credit.commitment, transfer_meta)
+        .unwrap();
+    let append_2 = log.digest;
+    log.append(Domain::Pending, credit.commitment, return_meta)
+        .unwrap();
+    let mut parked = HashLog::empty(Domain::Parked, &channel.dst, &incarnation, 0);
+    let park_genesis = parked.digest;
+    parked
+        .append(Domain::Parked, credit.commitment, return_meta)
+        .unwrap();
+
+    let values: &[(&str, &[u8])] = &[
+        ("prk", &keys.prk),
+        ("k_es", &keys.k_es),
+        ("k_r", &keys.k_r),
+        ("k_ae", &keys.k_ae),
+        ("k_salt", &keys.k_salt),
+        ("seed_X", &keys.receiver_seed(channel.version)),
+        ("ek", &ek),
+        ("ek_hash", &rx.fingerprint()),
+        ("r", opening.blinding.as_bytes()),
+        ("C", &credit.commitment),
+        ("eseed", &eseed),
+        ("ct", &credit.ct),
+        ("ss", &ss.0),
+        ("K", &key),
+        ("enc", &credit.enc),
+        ("credit_anchor", &credit.anchor),
+        ("rest_deposit", &deposit_rest),
+        ("rest_transfer", &transfer_rest),
+        ("meta_deposit", &deposit_meta),
+        ("meta_transfer", &transfer_meta),
+        ("meta_return", &return_meta),
+        ("genesis", &genesis),
+        ("append_1", &append_1),
+        ("append_2", &append_2),
+        ("append_3", &log.digest),
+        ("pending_agg", &log.aggregate),
+        ("park_genesis", &park_genesis),
+        ("park_append", &parked.digest),
+        ("owner_pad", &owner_pad),
+        ("ae", &owner.ae),
+        ("salt", &salt),
+        ("A", &owner.anchor),
+    ];
+    let mut result = String::new();
+    for (name, value) in values {
+        writeln!(&mut result, "{name} {}", hex::encode(value)).unwrap();
+    }
+    result
+}

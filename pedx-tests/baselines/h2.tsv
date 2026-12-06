@@ -1,0 +1,5 @@
+# case native_cu probe_cu proof_ix_bytes context_bytes proof_tx_bytes combined_tx_bytes
+U128 200000 1075 1001 264 1183 1286
+U64 111000 1077 937 264 1119 1222
+PwC 6500 1013 361 104 543 646
+U256 368000 1077 1065 264 1247 1350

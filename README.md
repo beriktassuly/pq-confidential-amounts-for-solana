@@ -1,0 +1,198 @@
+# pq-confidential-amounts-for-solana
+
+**PedKEM** (Pedersen commitments + a KEM; code name `pedx`) keeps Solana Token-2022 confidential amounts private against an adversary who records the ledger today and obtains a quantum computer later ("harvest now, decrypt later", HNDL).
+
+On chain, PedKEM keeps amounts only as Pedersen commitments, which hide them without any computational assumption. The opening of each commitment travels to the receiver through a key encapsulation mechanism; this repository instantiates it with [X-Wing](https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem-11) (ML-KEM-768 + X25519). It holds a working Solana program, the client cryptography, tests and measurements.
+
+PedKEM protects the *confidentiality of amounts* only. It does not make Solana post-quantum: signatures, range-proof soundness and the binding of commitments still rest on discrete logarithms. See [Limitations](#limitations).
+
+> [!WARNING]
+> Research prototype. Not audited. Do not use with real funds. Token accounts are mocked; the program is not integrated into Token-2022.
+
+PedKEM verifies range proofs with the native ZK ElGamal Proof Program. That program was disabled on mainnet-beta on 19 June 2025 (epoch 805) after a vulnerability report ([post-mortem](https://solana.com/news/post-mortem-june-25-2025)) and re-enabled in June 2026. All on-chain measurements in this repository ran on devnet, because the prototype uses mock accounts.
+
+## Problem
+
+Token-2022 Confidential Transfers encrypt amounts with twisted ElGamal over Ristretto255. Its security rests on the hardness of discrete logarithms, which Shor's algorithm computes on a large quantum computer.
+
+The ledger is public and permanent. Every ciphertext written today can be copied today and decrypted once such a computer exists, and nothing done later protects amounts that are already on chain.
+
+Copies are easy to get. The complete ledger from genesis is published as a public archive ([Old Faithful](https://docs.old-faithful.net/)). In our read-only RPC probes in December 2026, one provider served a block and a transaction at every tested age up to one year in all three runs. The public endpoint served every probe up to 90 days in all three runs and the one-year probe in one of them; it answered the other deep probes with HTTP 429 ([details](MEASUREMENTS.md#mainnet-read-only)).
+
+## Idea
+
+PedKEM leaves on chain only data that stays hidden from a quantum adversary, and moves the part that must be decryptable off the discrete-log assumption.
+
+- **Amount on chain.** A Pedersen commitment `C = x·G + r·H`. For a uniformly random `r` it is perfectly hiding. The native range proofs already work on such commitments.
+- **Opening for the receiver.** The sender encapsulates to the receiver's X-Wing key and masks `(x, r)` with a key derived from the shared secret and from the payment context (mint, source, receiver, `C`, key version, nonce). A SHA-256 anchor `a` commits to the opening.
+- **No proof that the ciphertext is well formed.** Such a proof would be the expensive part of a post-quantum design. PedKEM replaces it with a rule: a credit does not enter the receiver's balance until the receiver has checked it.
+- **Receiver protection.** Credits enter a hash-chained *pending* log. The receiver reads them from transaction history, opens them off chain, then either applies the whole log or seals it and processes it in chunks. A credit the receiver cannot open is excluded: it goes back to its sender, or is parked if the sender's account is gone, and does not enter the receiver's balance.
+- **Owner balance.** The opening of `available` is stored on chain masked in 40 bytes (`ae`), with a SHA-256 anchor `A`, so the owner needs only the account and its key to recover it.
+
+A transfer is therefore final only when the receiver accepts it. Until then the receiver can return it.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as Sender
+    participant Chain as Solana (PedKEM + ZK ElGamal Proof Program)
+    participant R as Receiver
+    S->>S: C = x·G + r·H
+    S->>S: X-Wing encapsulate to receiver key → ct, shared secret
+    S->>S: enc = (x, r) ⊕ KDF(secret, C, …), anchor a
+    S->>Chain: U128 range proof over [available − C, C] + TransferPq
+    Chain->>Chain: verify proof, append (C, meta) to receiver's pending log
+    R->>Chain: read history over RPC
+    R->>R: decapsulate ct → open (x, r) → check C and a
+    R->>Chain: ApplyPendingPq, or SealPending + ProcessSealedChunk
+```
+
+```mermaid
+flowchart LR
+    T[TransferPq] --> P[(pending log)]
+    P -- "ApplyPendingPq: all credits open" --> AV[available]
+    P -- SealPending --> SE[(sealed bucket)]
+    SE -- "ProcessSealedChunk, chunks from the end" --> D{opens?}
+    D -- yes --> AV
+    D -- "no, source live" --> RET[return to sender]
+    D -- "no, source gone" --> PK[(parked)]
+```
+
+### What a harvest-now adversary learns
+
+The adversary holds the whole ledger and, later, a quantum computer.
+
+| On chain | Protected by | Learns `x`? |
+| --- | --- | --- |
+| `C` and every sum of commitments | Pedersen hiding: perfect for uniform `r`, no assumption | No |
+| range proofs | zero knowledge of Bulletproofs (statistical, random-oracle model) | No |
+| `ct` | IND-CCA security of ML-KEM-768; the X25519 half of X-Wing does not count against a quantum adversary | No |
+| `enc`, `ae` | HKDF-SHA-512 output under a secret the adversary cannot derive | No |
+| anchors `a`, `A` | SHA-256 over an input that includes a secret 256-bit value (random-oracle model) | No |
+
+Not hidden, by design: sender and receiver addresses, timing, deposit and withdrawal amounts, and which credits a receiver accepted or returned. A balance that consists only of the owner's own deposits has a zero blinding and is public too.
+
+A discrete-log break does not reveal amounts. It does let an attacker open a commitment to a different amount and forge range proofs, that is, create tokens, and it breaks Ed25519 signatures. PedKEM does not address that. The migration plan is part of the design document, which is in preparation.
+
+## Results
+
+Hypotheses and refutation thresholds were written down before measuring. Method changes made after data began to arrive are dated in [devnet/PROTOCOL.md](devnet/PROTOCOL.md).
+
+Environment: LiteSVM 0.18.2 with the Agave 4.3.2 runtime, SBPF v3, v1 transactions ([SIMD-0385](https://github.com/solana-foundation/solana-improvement-documents/blob/main/proposals/0385-transaction-v1.md), active on mainnet-beta since 15 September 2026). Details: [MEASUREMENTS.md](MEASUREMENTS.md).
+
+| | Hypothesis | Result | Status |
+| --- | --- | --- | --- |
+| H0 | Syscall prices match Agave | 0% deviation (source comparison) | ✅ |
+| H1 | TransferPq fits one v1 transaction | 2,677 B of 4,096 | ✅ |
+| H2 | Native proofs work on bare commitments | yes, except the identity point → rule S16 | ✅ with limit |
+| H3 | Receiver recovers all credits from RPC history | devnet: 200 of 200 on both RPCs, 61 h after the first credit; again at 127 h | ✅ on devnet |
+| H4 | Median send → finalized ≤ 1 s | devnet: public RPC 0.62–0.93 s (31 observed sends of 44); Helius 0.68–1.06 s | ✅ public, undetermined Helius |
+| H5 | ≥ 26 exclusions per chunk, cost within limits | 27; 884 / 2,554 CU per record | ✅ |
+| H6 | X-Wing encaps + decaps under 5 ms | 0.514 ms p50 native; 0.829 ms p50 WASM (Node.js) | ✅ native |
+| H7 | `ae` mask safe under `seq` reuse | holds by construction; regression test: 0 of 128 pairs leak | ✅ test |
+
+Key numbers: TransferPq data 1,325 B; transfer 204,273 CU, of which 200,000 is the native U128 check; account state 456 B.
+
+Test strength: 171 mutants in the wire parser and the host-testable program functions, of which 8 did not compile and the other 163 were caught; 10,000 state-machine sequences per weekly run; 72.9 M fuzz inputs on the wire parser. Scope and gaps: [MEASUREMENTS.md](MEASUREMENTS.md#test-strength).
+
+## Limitations
+
+- **No Token-2022 integration.** Owner, mint and public balance are mock fields of the test account.
+- **No auditor, no confidential fees.** Without a proof about the ciphertext, an auditor's copy of an opening could not be checked on chain. The fee proofs are measured in a separate experiment only.
+- **Soundness is not post-quantum.** After a discrete-log break, commitments stop binding and range proofs stop being sound.
+- **The receiver needs transaction history.** To move a bucket of credits, the receiver needs the instruction data of every record in it. One unavailable record blocks the whole bucket. The on-chain digest authenticates what the RPC returns, so a provider can withhold history but cannot forge it.
+- **The sender needs history too.** To reopen a returned credit, the sender needs its own records or its own past transactions.
+- **Key distribution is not specified.** The account stores only a hash of the receiver's 1,216-byte encapsulation key. In the devnet runs the sender derived that key from the receiver's secret, which is a test shortcut.
+- **No key rotation.** `ek_version` is set once, at InitAccount.
+- **Griefing.** Anyone can fill a receiver's pending log up to `max_pending` with credits the receiver cannot open. The credits return to the attacker, so the attack costs only fees. The receiver clears at least 26 such credits per transaction (H5), but honest senders see `PendingFull` in the meantime.
+- **Parked credits have no exit** in the prototype.
+- **H3 is a devnet result** for 200 transfer credits from one sender to a receiver that had not applied before. The mainnet probes test block and transaction availability by slot, not the per-address index that recovery uses.
+- **H4 is undetermined on Helius**, and the public verdict rests on the 31 observed sends of 44.
+- **WASM timing** was measured under Node.js, not in a browser.
+- **Unaudited dependencies.** The `x-wing` and `ml-kem` crates have no independent audit. PedKEM calls X-Wing's derandomized encapsulation through the crates' `hazmat` API, with coins from a keyed PRF over fresh randomness. FIPS 203 reserves the underlying derandomized ML-KEM interface for testing; the argument for this use belongs to the design document.
+- **The design document** with the security argument is in preparation.
+
+## Repository
+
+| Path | Contents |
+| --- | --- |
+| [`pedx-core`](pedx-core) | wire formats, hash log, client cryptography (`client` feature; `no_std` without it), test vectors |
+| [`pedx-program`](pedx-program) | the Solana SBF program |
+| [`pedx-tests`](pedx-tests) | LiteSVM tests, CU and size baselines, state-machine properties |
+| [`pedx-bench`](pedx-bench) | X-Wing timing |
+| [`fuzz`](fuzz) | wire-parser fuzz target |
+| [`devnet`](devnet) | devnet and read-only mainnet RPC client, a separate workspace ([protocol](devnet/PROTOCOL.md)) |
+| [`data`](data) | raw outputs of the devnet, mainnet and WASM runs |
+| [`scripts`](scripts) | entry points, mutation suites, CU profiling, an independent Python re-derivation of the test vectors from SPEC |
+
+## Reproduce
+
+Tested on Linux x86-64. You need `bash`, `curl`, `git`, a C toolchain, `python3`, and network access: `setup` installs `rustup` if it is missing, and `cu` downloads the pinned Agave release and the SBF platform tools on first run. Toolchain versions are pinned in [`Cargo.toml`](Cargo.toml) under `[workspace.metadata.pedx]` and `[workspace.metadata.solana]`.
+
+```bash
+bash scripts/check.sh setup        # pinned Rust with rustfmt and clippy
+bash scripts/check.sh native       # fmt, clippy, host tests
+bash scripts/check.sh cu           # SBF build, LiteSVM tests, CU and size baselines
+bash scripts/check.sh properties   # state-machine properties (PROPTEST_CASES, default 4)
+bash scripts/check.sh negative     # each weakened variant must fail its test
+bash scripts/check.sh quantum      # discrete-log disclosure model
+bash scripts/check.sh bench        # X-Wing timing
+bash scripts/check.sh fuzz-setup && bash scripts/check.sh fuzz
+```
+
+Run `cu` before `properties`: the property tests load the SBF binary that `cu` builds. `fuzz` runs for 20 s unless `PEDX_FUZZ_SECONDS` says otherwise.
+
+A step passes when it exits with status 0. `cu` fails if any compute-unit or size figure differs from [`pedx-tests/baselines`](pedx-tests/baselines). Timing numbers depend on the machine; compute units and sizes do not.
+
+Further steps:
+
+```bash
+# devnet client: build and unit tests (separate workspace, not run by check.sh)
+cargo +1.97.1 test --locked --manifest-path devnet/client/Cargo.toml
+
+# recompute H4 from the raw send logs
+cargo +1.97.1 run --locked --release --manifest-path devnet/client/Cargo.toml -- h4 h4.json data/devnet/sends/*.json
+
+# re-derive every test-vector value from SPEC.md alone, in Python
+pip install cryptography==50.0.1
+python3 -I scripts/verify-spec.py .
+
+# mutation suites (slow)
+bash scripts/mutations.sh setup
+bash scripts/mutations.sh wire && bash scripts/mutations.sh program && bash scripts/mutations.sh owner
+```
+
+The WASM benchmark commands are in [`xwing-wasm.yml`](.github/workflows/xwing-wasm.yml); they need Node.js 24. H3 cannot be recomputed without the receiver's secret key, which is not published. The devnet deployment steps are in [devnet/PROTOCOL.md](devnet/PROTOCOL.md).
+
+## Documents
+
+- [SPEC.md](SPEC.md): key derivation, credit and balance formats, hash log, instructions, account layout, error codes.
+- [MEASUREMENTS.md](MEASUREMENTS.md): every measurement and how it was taken.
+- [devnet/PROTOCOL.md](devnet/PROTOCOL.md): method for H3 and H4 on devnet and for the read-only mainnet probes.
+- [data/README.md](data/README.md): raw run outputs.
+- [pedx-core/vectors/README.md](pedx-core/vectors/README.md): test vectors and their sources.
+- Design document with the security argument: in preparation.
+
+## Related work
+
+PedKEM builds on, and should be read against, the following.
+
+- **Token-2022 Confidential Transfers** ([docs](https://solana.com/docs/tokens/extensions/confidential-transfer)) and the account-based line of work it belongs to, for example [Zether](https://eprint.iacr.org/2019/191): balances are ElGamal ciphertexts on chain, which is what HNDL targets.
+- **Zcash.** Shielded value commitments are perfectly hiding; the note ciphertext is the part a quantum adversary who knows the address can read. A hybrid of Diffie–Hellman and Kyber-768 for note encryption was proposed in 2022 ([zcash#6121](https://github.com/zcash/zcash/issues/6121)); see also [Bowe, 2025](https://seanbowe.com/blog/zcash-and-quantum-computers/) and [ZIP 2005](https://github.com/zcash/zips/blob/main/zips/zip-2005.md).
+- **Monero.** [Carrot](https://github.com/jeffro256/carrot/blob/master/carrot.md) gives forward secrecy while addresses stay secret; [Jamtis](https://gist.github.com/tevador/639d083c994c1ef9401832c08e2b7832) aims at known addresses.
+- **Switch commitments.** [Ruffing and Malavolta, 2017](https://eprint.iacr.org/2017/237) address the loss of binding; [Hrubiian, Redko and Ruffing, 2026](https://eprint.iacr.org/2026/2173) show that in Liquid and Monero the Pedersen commitment together with the on-chain ciphertext that conveys the amount to the receiver already forms one. PedKEM's credit has the same shape; whether their theorems carry over is not shown here.
+- **Fully post-quantum confidential transactions** from lattices, for example [MatRiCT](https://eprint.iacr.org/2019/1287) and [MatRiCT+](https://eprint.iacr.org/2021/545): post-quantum soundness as well, at a much larger proof size.
+- **HNDL on public ledgers:** [Mascelli and Rodden, Federal Reserve FEDS 2025-093](https://www.federalreserve.gov/econres/feds/harvest-now-decrypt-later-examining-post-quantum-cryptography-and-the-data-privacy-risks-for-distributed-ledger-networks.htm).
+- **Building blocks:** [X-Wing](https://eprint.iacr.org/2024/039), [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), [Bulletproofs](https://eprint.iacr.org/2017/1066).
+
+What PedKEM adds is the account-model part: incoming credits are summed by the chain, so a credit that does not open must be kept out of the balance without a proof about the ciphertext. The pending log, sealing and chunked exclusion do that, and this repository measures what it costs on Solana.
+
+## Security
+
+Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
+
+## License and citation
+
+[Apache-2.0](LICENSE). To cite, use [CITATION.cff](CITATION.cff).
+
+© 2026 Mukhammedali Beriktassuly

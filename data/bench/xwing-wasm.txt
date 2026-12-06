@@ -1,0 +1,8 @@
+rustc 1.97.1 (8bab26f4f 2026-07-14)
+v24.11.1
+Architecture:                            x86_64
+CPU(s):                                  2
+Model name:                              AMD EPYC 9V74 80-Core Processor
+X-Wing encaps+decaps: n=10000 p50=0.823486 ms p99=1.204429 ms mean=0.861880 ms max=2.491533 ms
+X-Wing encaps+decaps: n=10000 p50=0.825867 ms p99=1.231658 ms mean=0.921962 ms max=4.161465 ms
+X-Wing encaps+decaps: n=10000 p50=0.828962 ms p99=1.089876 ms mean=0.838649 ms max=1.665245 ms

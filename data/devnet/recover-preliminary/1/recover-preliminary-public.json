@@ -1,0 +1,23 @@
+{
+  "aggregate_matches": false,
+  "calls": 332,
+  "clean_ms": 11162,
+  "digest_matches": false,
+  "expected": 200,
+  "failures": 129,
+  "first_credit_age_hours": 17.142222222222223,
+  "found": 199,
+  "h3": "preliminary-fail",
+  "missing": [
+    {
+      "reason": "RPC rejected request with code 429",
+      "signature": "Cz5VDBZSKjR1iuTF1txRKuhUzHUoieZorrWwVtraFAqUa56bUThwzecjNdyoWSEcysm4sjcJ416Gad5vP2WbH11"
+    }
+  ],
+  "opened": 199,
+  "provider": "public",
+  "retries": 128,
+  "slots_requiring_block_order": [],
+  "unopened": [],
+  "wall_ms": 325451
+}

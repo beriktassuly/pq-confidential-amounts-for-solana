@@ -1,0 +1,79 @@
+name: Weekly validation
+
+on:
+  schedule:
+    - cron: '23 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bundle:
+    name: Build state-machine test bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cache/solana
+            ~/.local/share/solana/install
+            target/build
+          key: weekly-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          restore-keys: weekly-${{ runner.os }}-
+      - run: bash scripts/check.sh setup
+      - run: bash scripts/check.sh property-bundle
+      - uses: actions/upload-artifact@v7
+        with:
+          name: state-machine-bundle
+          path: target/weekly/
+          if-no-files-found: error
+          retention-days: 2
+
+  state-machine:
+    name: State machine shard ${{ matrix.shard }}
+    needs: bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: state-machine-bundle
+          path: target/weekly
+      - name: Run 1,000 sequences
+        env:
+          SHARD: ${{ matrix.shard }}
+          PROPTEST_CASES: '1000'
+        run: |
+          mkdir -p target/deploy
+          cp target/weekly/pedx_program.so target/deploy/
+          chmod +x target/weekly/state-machine
+          export PROPTEST_RNG_SEED=$((GITHUB_RUN_ID * 10 + SHARD))
+          start=$SECONDS
+          (
+            cd pedx-tests
+            ../target/weekly/state-machine --ignored --exact \
+              properties::state_machine_preserves_value_and_owner_records
+          )
+          printf 'Shard %s, seed %s, %s sequences, %s seconds\n' \
+            "$SHARD" "$PROPTEST_RNG_SEED" "$PROPTEST_CASES" "$((SECONDS - start))" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: proptest-regressions-${{ matrix.shard }}
+          path: pedx-tests/proptest-regressions/
+          if-no-files-found: ignore

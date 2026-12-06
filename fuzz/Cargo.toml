@@ -1,0 +1,23 @@
+[package]
+name = "pedx-fuzz"
+version = "0.0.0"
+publish = false
+license = "Apache-2.0"
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+bytemuck = "=1.25.2"
+libfuzzer-sys = "=0.4.13"
+pedx-core = { path = "../pedx-core", default-features = false }
+
+[[bin]]
+name = "wire"
+path = "fuzz_targets/wire.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

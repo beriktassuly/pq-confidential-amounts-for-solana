@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below."
+type: software
+title: "pq-confidential-amounts-for-solana: post-quantum confidential amounts for Solana Token-2022 (PedKEM)"
+abstract: >-
+  Research prototype of PedKEM. Amounts stay on chain as Pedersen commitments, and
+  their openings reach the receiver through an X-Wing (ML-KEM-768 + X25519)
+  channel, so that amounts recorded today stay confidential against a future
+  quantum adversary. The repository holds a Solana program, the client
+  cryptography, tests and measurements.
+authors:
+  - family-names: Beriktassuly
+    given-names: Mukhammedali
+repository-code: "https://github.com/beriktassuly/pq-confidential-amounts-for-solana"
+url: "https://github.com/beriktassuly/pq-confidential-amounts-for-solana"
+license: Apache-2.0
+version: "0.1.0"
+# date-released: add the date of the first public commit (YYYY-MM-DD).
+# preferred-citation: add the ePrint entry once the preprint is out.
+keywords:
+  - post-quantum
+  - harvest-now-decrypt-later
+  - confidential transfers
+  - Pedersen commitments
+  - X-Wing
+  - ML-KEM
+  - Solana
+  - Token-2022

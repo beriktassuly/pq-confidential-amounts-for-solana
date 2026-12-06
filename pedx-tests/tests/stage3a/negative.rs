@@ -1,0 +1,341 @@
+use super::{
+    fixture::{accept, chunk_ix, instruction, meta, mode_ix, Decision, Fixture, Wallet},
+    fund,
+    measurements::{assert_baseline, measure, measure_result},
+};
+use bytemuck::{bytes_of, Zeroable};
+use pedx_core::{
+    error::PedxError,
+    journal::{self, Domain},
+    points,
+    wire::{self, ExcludedEntry, Init, OwnerWrite, Withdraw},
+    Bytes32,
+};
+use solana_account::Account;
+use solana_instruction::error::InstructionError;
+use solana_signer::Signer;
+use solana_transaction_error::TransactionError;
+
+pub(super) fn error(index: u8, reason: PedxError) -> TransactionError {
+    TransactionError::InstructionError(index, InstructionError::Custom(reason.code()))
+}
+
+fn entry(vm: &Fixture, source: &Wallet, kind: u8) -> ExcludedEntry {
+    ExcludedEntry {
+        commitment: points::public_commitment(9).unwrap(),
+        kind,
+        src: source.address.to_bytes(),
+        src_inc: vm.state(source).state.incarnation,
+        rest: [47; 32],
+    }
+}
+
+fn seal(vm: &mut Fixture, dst: &Wallet, entries: &[ExcludedEntry]) -> Bytes32 {
+    let prefix = vm.seed_pending(dst, entries);
+    vm.run(&dst.signer, &[instruction(dst, wire::SEAL, &[])])
+        .unwrap();
+    prefix
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn s13_rejects_unauthenticated_suffix_atomically() {
+    let mut vm = Fixture::new();
+    let src = vm.wallet(20, 0);
+    let dst = vm.wallet(21, 0);
+    let original = entry(&vm, &src, journal::TRANSFER_KIND);
+    let prefix = seal(&mut vm, &dst, &[original]);
+    let before = [vm.state(&src), vm.state(&dst)];
+    let mut unrelated = original;
+    unrelated.rest[0] ^= 1;
+    let ix = chunk_ix(
+        &dst,
+        &prefix,
+        &[Decision::Exclude(unrelated)],
+        &[src.address],
+        &OwnerWrite::zeroed(),
+    );
+    assert_eq!(
+        vm.run(&dst.signer, &[ix]).unwrap_err(),
+        error(0, PedxError::ChunkDigest)
+    );
+    assert_eq!(
+        bytes_of(&[vm.state(&src), vm.state(&dst)]),
+        bytes_of(&before)
+    );
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn s14_requires_writable_source() {
+    let mut vm = Fixture::new();
+    let src = vm.wallet(20, 0);
+    let dst = vm.wallet(21, 0);
+    let record = entry(&vm, &src, journal::TRANSFER_KIND);
+    let prefix = seal(&mut vm, &dst, &[record]);
+    let before = [vm.state(&src), vm.state(&dst)];
+    let entries = [Decision::Exclude(record)];
+    let absent = chunk_ix(&dst, &prefix, &entries, &[], &OwnerWrite::zeroed());
+    assert_eq!(
+        vm.run(&dst.signer, &[absent]).unwrap_err(),
+        error(0, PedxError::MissingReturnSource)
+    );
+    let mut readonly = chunk_ix(
+        &dst,
+        &prefix,
+        &entries,
+        &[src.address],
+        &OwnerWrite::zeroed(),
+    );
+    readonly.accounts.last_mut().unwrap().is_writable = false;
+    assert_eq!(
+        vm.run(&dst.signer, &[readonly]).unwrap_err(),
+        error(0, PedxError::ReturnSourceReadOnly)
+    );
+    assert_eq!(
+        bytes_of(&[vm.state(&src), vm.state(&dst)]),
+        bytes_of(&before)
+    );
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn closed_or_recreated_source_parks_credit() {
+    for recreate in [false, true] {
+        let mut vm = Fixture::new();
+        let src = vm.wallet(20, 0);
+        let dst = vm.wallet(21, 0);
+        let record = entry(&vm, &src, journal::TRANSFER_KIND);
+        let prefix = seal(&mut vm, &dst, &[record]);
+        vm.svm.set_account(src.address, Account::default()).unwrap();
+        if recreate {
+            vm.svm.warp_to_slot(42);
+            vm.wallet(20, 0);
+            assert_ne!(vm.state(&src).state.incarnation, record.src_inc);
+        }
+        let before = vm.state(&dst).state;
+        let ix = chunk_ix(
+            &dst,
+            &prefix,
+            &[Decision::Exclude(record)],
+            &[src.address],
+            &OwnerWrite::zeroed(),
+        );
+        let stats = measure(&mut vm, &dst.signer, &[ix]);
+        let case = if recreate {
+            "process_park_recreated"
+        } else {
+            "process_park_closed"
+        };
+        assert_baseline(case, stats);
+        assert_parked(&vm, &dst, &before, &record);
+        if recreate {
+            assert_eq!(vm.state(&src).state.pending.log.count, [0; 8]);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn deposit_cannot_be_excluded() {
+    let mut vm = Fixture::new();
+    let dst = vm.wallet(21, 9);
+    let mut record = entry(&vm, &dst, journal::DEPOSIT_KIND);
+    record.rest = journal::deposit_rest(9);
+    let prefix = vm.state(&dst).state.pending.log.digest;
+    vm.run(
+        &dst.signer,
+        &[instruction(&dst, wire::DEPOSIT, &9u64.to_le_bytes())],
+    )
+    .unwrap();
+    vm.run(&dst.signer, &[instruction(&dst, wire::SEAL, &[])])
+        .unwrap();
+    let before = vm.state(&dst);
+    let ix = chunk_ix(
+        &dst,
+        &prefix,
+        &[Decision::Exclude(record)],
+        &[],
+        &OwnerWrite::zeroed(),
+    );
+    let (stats, result) = measure_result(&mut vm, &dst.signer, &[ix]);
+    assert_eq!(result.unwrap_err(), error(0, PedxError::DepositExclusion));
+    assert_baseline("process_reject_deposit", stats);
+    assert_eq!(bytes_of(&vm.state(&dst)), bytes_of(&before));
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn excluded_return_parks_without_forwarding() {
+    let mut vm = Fixture::new();
+    let src = vm.wallet(20, 0);
+    let dst = vm.wallet(21, 0);
+    let record = entry(&vm, &src, journal::RETURN_KIND);
+    let prefix = seal(&mut vm, &dst, &[record]);
+    let before = vm.state(&dst).state;
+    let source_before = vm.state(&src);
+    let ix = chunk_ix(
+        &dst,
+        &prefix,
+        &[Decision::Exclude(record)],
+        &[],
+        &OwnerWrite::zeroed(),
+    );
+    let stats = measure(&mut vm, &dst.signer, &[ix]);
+    assert_baseline("process_park_return", stats);
+    assert_parked(&vm, &dst, &before, &record);
+    assert_eq!(bytes_of(&vm.state(&src)), bytes_of(&source_before));
+}
+
+fn assert_parked(vm: &Fixture, dst: &Wallet, before: &wire::AccountState, record: &ExcludedEntry) {
+    let state = vm.state(dst).state;
+    assert_eq!(state.parked.aggregate, record.commitment);
+    assert_eq!(state.parked.count, 1u64.to_le_bytes());
+    assert_eq!(
+        state.parked.digest,
+        Domain::Parked.fold(&before.parked.digest, &record.commitment, &meta(record))
+    );
+    assert_eq!(
+        (state.available, state.anchor_seq),
+        (before.available, before.anchor_seq)
+    );
+    assert_eq!(state.cursor.remaining, [0; 8]);
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn mint_modes_require_authority_and_move_forward() {
+    let mut vm = Fixture::new();
+    let src = vm.wallet(20, 15);
+    let dst = vm.wallet(21, 0);
+    let initial = fund(&mut vm, &src, 15);
+    let plan = vm.transfer(&src, &dst, &initial, 5);
+    let set = mode_ix(src.signer.pubkey(), wire::GRACE);
+    assert_eq!(
+        vm.run(&src.signer, &[set]).unwrap_err(),
+        error(0, PedxError::WrongAuthority)
+    );
+    vm.set_mode(wire::GRACE);
+    assert_eq!(
+        vm.run(
+            &src.signer,
+            &[instruction(&src, wire::DEPOSIT, &1u64.to_le_bytes())]
+        )
+        .unwrap_err(),
+        error(0, PedxError::ModeBlocked),
+    );
+    assert_eq!(
+        vm.run(&src.signer, &plan.instructions).unwrap_err(),
+        error(1, PedxError::ModeBlocked)
+    );
+    let withdraw = Withdraw {
+        amount: 15u64.to_le_bytes(),
+        owner: vm.owner_write(&src, &super::public_opening(0)),
+    };
+    vm.run(
+        &src.signer,
+        &[instruction(&src, wire::WITHDRAW, bytes_of(&withdraw))],
+    )
+    .unwrap();
+    assert_eq!(vm.state(&src).public_balance, 15u64.to_le_bytes());
+    vm.set_mode(wire::FROZEN);
+
+    let frozen = [
+        instruction(&dst, wire::INIT, bytes_of(&Init::zeroed())),
+        instruction(&dst, wire::DEPOSIT, &1u64.to_le_bytes()),
+        vm.apply_ix(&dst, &super::public_opening(0)),
+        instruction(&dst, wire::SEAL, &[]),
+        chunk_ix(
+            &dst,
+            &[0; 32],
+            &[accept(&plan.entry)],
+            &[],
+            &OwnerWrite::zeroed(),
+        ),
+        instruction(&dst, wire::WITHDRAW, bytes_of(&withdraw)),
+    ];
+    let before = vm.state(&dst);
+    for ix in frozen {
+        assert_eq!(
+            vm.run(&dst.signer, &[ix]).unwrap_err(),
+            error(0, PedxError::ModeBlocked)
+        );
+    }
+    assert_eq!(
+        vm.run(&src.signer, &plan.instructions).unwrap_err(),
+        error(1, PedxError::ModeBlocked)
+    );
+    assert_eq!(bytes_of(&vm.state(&dst)), bytes_of(&before));
+    let backwards = vm.transaction(
+        &vm.authority,
+        &[mode_ix(vm.authority.pubkey(), wire::GRACE)],
+    );
+    assert_eq!(
+        vm.svm.send_transaction(backwards).unwrap_err().err,
+        error(0, PedxError::ModeRollback)
+    );
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn stale_owner_sequence_has_its_own_error() {
+    let mut vm = Fixture::new();
+    let wallet = vm.wallet(20, 0);
+    let opening = super::public_opening(0);
+    let stale_owner = vm.owner_write(&wallet, &opening);
+    vm.apply(&wallet, &opening);
+    let before = vm.state(&wallet);
+    let mut update = vm.apply_ix(&wallet, &opening);
+    bytemuck::from_bytes_mut::<wire::Apply>(&mut update.data[1..]).owner = stale_owner;
+    assert_eq!(
+        vm.run(&wallet.signer, &[update]).unwrap_err(),
+        error(0, PedxError::OwnerSeq)
+    );
+    assert_eq!(bytes_of(&vm.state(&wallet)), bytes_of(&before));
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn pending_capacity_has_its_own_error() {
+    let mut vm = Fixture::new();
+    let (wallet, mut init) = vm.uninitialized_wallet(20, 10);
+    bytemuck::from_bytes_mut::<wire::Init>(&mut init.data[1..]).max_pending = 1u64.to_le_bytes();
+    vm.run(&wallet.signer, &[init]).unwrap();
+    let deposit = instruction(&wallet, wire::DEPOSIT, &1u64.to_le_bytes());
+    vm.run(&wallet.signer, std::slice::from_ref(&deposit))
+        .unwrap();
+    let before = vm.state(&wallet);
+    assert_eq!(
+        vm.run(&wallet.signer, &[deposit]).unwrap_err(),
+        error(0, PedxError::PendingFull)
+    );
+    assert_eq!(bytes_of(&vm.state(&wallet)), bytes_of(&before));
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn transfer_rejects_missing_or_unlinked_range_proof() {
+    let mut vm = Fixture::new();
+    let src = vm.wallet(20, 32);
+    let dst = vm.wallet(21, 0);
+    let opening = fund(&mut vm, &src, 32);
+    let first = vm.transfer(&src, &dst, &opening, 4);
+    let other = vm.transfer(&src, &dst, &opening, 5);
+    let before = [vm.state(&src), vm.state(&dst)];
+    assert_eq!(
+        vm.run(&src.signer, &first.instructions[1..]).unwrap_err(),
+        error(0, PedxError::RangeProofUnavailable)
+    );
+    assert_eq!(
+        vm.run(
+            &src.signer,
+            &[other.instructions[0].clone(), first.instructions[1].clone()]
+        )
+        .unwrap_err(),
+        error(1, PedxError::RangeContextMismatch)
+    );
+    assert_eq!(
+        bytes_of(&[vm.state(&src), vm.state(&dst)]),
+        bytes_of(&before)
+    );
+}

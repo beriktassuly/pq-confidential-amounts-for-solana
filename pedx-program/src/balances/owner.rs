@@ -1,0 +1,99 @@
+use super::*;
+
+pub(super) fn withdraw_pq(
+    account: &mut MockAccount,
+    withdraw: &wire::Withdraw,
+    extra: &[AccountInfo],
+) -> Result<(), ProgramError> {
+    let amount = u64::from_le_bytes(withdraw.amount);
+    if amount == 0 {
+        return Err(reject(PedxError::ZeroWithdraw));
+    }
+    let state = &mut account.state;
+    let new_seq = next_owner_seq(state, &withdraw.owner)?;
+    let commitment = points::public_commitment(amount).ok_or(ProgramError::InvalidArgument)?;
+    let remaining =
+        points::subtract(state.available, commitment).ok_or(ProgramError::InvalidAccountData)?;
+    if remaining != points::IDENTITY {
+        let instructions = extra
+            .first()
+            .ok_or(reject(PedxError::RangeProofUnavailable))?;
+        check_range::<BatchedRangeProofU64Data>(instructions, &[remaining])?;
+    }
+    let public = u64::from_le_bytes(account.public_balance)
+        .checked_add(amount)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
+    save_available(state, remaining, &withdraw.owner, new_seq);
+    account.public_balance = public.to_le_bytes();
+    Ok(())
+}
+
+pub(super) fn transfer_pq(
+    program_id: &Address,
+    accounts: &[AccountInfo],
+    transfer: &wire::Transfer,
+) -> Result<(), ProgramError> {
+    let [src, dst, owner, mint, instructions] = accounts else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    let mut source = account_state(program_id, src)?;
+    if authorize(program_id, &source, owner, mint)? != wire::ACTIVE {
+        return Err(reject(PedxError::ModeBlocked));
+    }
+    require_initialized(&source.state)?;
+    let new_seq = next_owner_seq(&source.state, &transfer.owner)?;
+    let commitment = transfer.commitment;
+    if commitment == points::IDENTITY {
+        return Err(reject(PedxError::IdentityCredit));
+    }
+    let remaining = points::subtract(source.state.available, commitment)
+        .ok_or(reject(PedxError::InvalidTransferPoint))?;
+    if remaining == points::IDENTITY {
+        return Err(reject(PedxError::IdentityRemainder));
+    }
+    check_range::<BatchedRangeProofU128Data>(instructions, &[remaining, commitment])?;
+    let counter = u64::from_le_bytes(source.state.out_counter)
+        .checked_add(1)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
+    let rest = journal::transfer_rest(
+        &transfer.ct,
+        &transfer.enc,
+        &transfer.nonce,
+        &transfer.credit_anchor,
+    );
+    let meta = journal::meta(
+        journal::TRANSFER_KIND,
+        src.key.as_array(),
+        &source.state.incarnation,
+        &rest,
+    );
+    let mut destination;
+    let receiver = if src.key == dst.key {
+        &mut *source
+    } else {
+        destination = account_state(program_id, dst)?;
+        &mut *destination
+    };
+    require_initialized(&receiver.state)?;
+    if receiver.mint != *mint.key.as_array() || receiver.state.ek_version != transfer.ek_version {
+        return Err(reject(PedxError::RecipientMismatch));
+    }
+    append_credit(&mut receiver.state, commitment, meta)?;
+    save_available(&mut source.state, remaining, &transfer.owner, new_seq);
+    source.state.out_counter = counter.to_le_bytes();
+    Ok(())
+}
+
+fn check_range<T>(instructions: &AccountInfo, commitments: &[Bytes32]) -> ProgramResult
+where
+    T: bytemuck::Pod + ZkProofData<BatchedRangeProofContext>,
+{
+    let context = verify_and_extract_context::<T, _>(&mut [].iter(), -1, Some(instructions))
+        .map_err(|_| reject(PedxError::RangeProofUnavailable))?;
+    for (i, expected) in commitments.iter().enumerate() {
+        if context.commitments[i].0 != *expected || context.bit_lengths[i] != 64 {
+            return Err(reject(PedxError::RangeContextMismatch));
+        }
+    }
+    Ok(())
+}

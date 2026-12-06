@@ -1,0 +1,18 @@
+{
+  "aggregate_matches": true,
+  "calls": 204,
+  "clean_ms": 1953,
+  "digest_matches": true,
+  "expected": 200,
+  "failures": 0,
+  "first_credit_age_hours": 17.070833333333333,
+  "found": 200,
+  "h3": "preliminary-pass",
+  "missing": [],
+  "opened": 200,
+  "provider": "helius",
+  "retries": 0,
+  "slots_requiring_block_order": [],
+  "unopened": [],
+  "wall_ms": 67002
+}

@@ -1,0 +1,33 @@
+[package]
+name = "pedx-program"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+bytemuck.workspace = true
+pedx-core = { path = "../pedx-core", default-features = false }
+solana-account-info.workspace = true
+solana-address.workspace = true
+solana-clock.workspace = true
+solana-msg.workspace = true
+solana-program-entrypoint.workspace = true
+solana-program-error.workspace = true
+solana-sysvar.workspace = true
+solana-zk-elgamal-proof-interface.workspace = true
+spl-token-confidential-transfer-proof-extraction.workspace = true
+
+[features]
+custom-heap = []
+custom-panic = []
+# Devnet-only setup instructions for the mock fields (see SPEC.md).
+devnet-bootstrap = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

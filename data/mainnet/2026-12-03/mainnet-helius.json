@@ -1,0 +1,103 @@
+{
+  "calls": 1818,
+  "failures": 0,
+  "history": [
+    {
+      "age": "1h",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 477011290,
+      "estimated_slot": 477011290,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    },
+    {
+      "age": "1d",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 476625994,
+      "estimated_slot": 476625994,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    },
+    {
+      "age": "2d",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 476223946,
+      "estimated_slot": 476223946,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    },
+    {
+      "age": "7d",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 474213706,
+      "estimated_slot": 474213706,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    },
+    {
+      "age": "30d",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 464966602,
+      "estimated_slot": 464966602,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    },
+    {
+      "age": "90d",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 440843722,
+      "estimated_slot": 440843722,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    },
+    {
+      "age": "180d",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 404659402,
+      "estimated_slot": 404659402,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    },
+    {
+      "age": "1y",
+      "block_available": true,
+      "block_error": null,
+      "block_slot": 330280522,
+      "estimated_slot": 330280522,
+      "skipped": [],
+      "transaction_available": true,
+      "transaction_error": null
+    }
+  ],
+  "lag_samples": 600,
+  "mean_slot_seconds": 0.2148997134670487,
+  "mode": "batch",
+  "processed_minus_confirmed": {
+    "median_seconds": 0.2148997134670487,
+    "median_slots": 1.0,
+    "p99_seconds": 0.4297994269340974,
+    "p99_slots": 2
+  },
+  "processed_minus_finalized": {
+    "median_seconds": 0.2148997134670487,
+    "median_slots": 1.0,
+    "p99_seconds": 0.4297994269340974,
+    "p99_slots": 2
+  },
+  "provider": "helius",
+  "retries": 0
+}

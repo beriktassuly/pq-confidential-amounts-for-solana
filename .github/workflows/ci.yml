@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Formatting, Clippy and host tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target/build
+          key: native-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          restore-keys: native-${{ runner.os }}-
+      - run: bash scripts/check.sh setup
+      - run: bash scripts/check.sh native
+      - run: bash scripts/check.sh quantum
+      - run: bash scripts/check.sh negative
+
+  cu:
+    name: SBF, CU regressions and state-machine properties
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cache/solana
+            ~/.local/share/solana/install
+            target/build
+          key: cu-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          restore-keys: cu-${{ runner.os }}-
+      - run: bash scripts/check.sh setup
+      - run: bash scripts/check.sh cu
+      - run: bash scripts/check.sh properties
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: proptest-regressions
+          path: pedx-tests/proptest-regressions/
+          if-no-files-found: ignore

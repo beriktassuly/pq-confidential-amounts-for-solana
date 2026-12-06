@@ -1,0 +1,37 @@
+name: X-Wing WASM benchmark
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.11.1'
+      - run: bash scripts/check.sh setup
+      - name: Build and measure the WASI benchmark
+        shell: bash
+        run: |
+          rust=$(awk -F '"' '/^host-rust = / { print $2; exit }' Cargo.toml)
+          rustup target add --toolchain "$rust" wasm32-wasip1
+          cargo +"$rust" build --locked --release -p pedx-bench --bin xwing --target wasm32-wasip1
+          {
+            rustc +"$rust" --version
+            node --version
+            lscpu | awk -F: '/^Architecture:|^Model name:|^CPU\(s\):/ { print }'
+            for run in 1 2 3; do
+              node pedx-bench/run-wasi.mjs target/build/wasm32-wasip1/release/xwing.wasm
+            done
+          } | tee xwing-wasm.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: xwing-wasm
+          path: xwing-wasm.txt
+          if-no-files-found: error
