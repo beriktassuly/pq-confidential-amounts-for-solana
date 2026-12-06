@@ -198,7 +198,7 @@ A separate test reproduces both sides of the X25519 exchange and builds a candid
 
 ## Mask-reuse bound (Lemma 2 of the design document)
 
-This test supports a lemma of the design document, which is in preparation. It concerns polynomial masks, which the implemented formats do not use.
+This test supports [Lemma 2 of DESIGN.md](DESIGN.md#58-owner-record-and-mask-reuse). It concerns polynomial masks, which the implemented formats do not use.
 
 A mask is the evaluation of a secret random polynomial of degree `d` over a prime field at a public point. [`pedx-core/tests/lemma2.rs`](pedx-core/tests/lemma2.rs) enumerates all 27 configurations `(p, d, n)` with `p ∈ {11, 13, 17}`, `d ∈ {0, 1, 2}`, `1 ≤ n ≤ d + 2` exactly. For `n ≤ d + 1` the distribution is uniform for any openings; for `n = d + 2` a distinguishing public tuple exists for every `(p, d)`. The bound is tight.
 

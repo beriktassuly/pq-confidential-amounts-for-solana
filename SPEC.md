@@ -4,7 +4,7 @@ Prototype, protocol label `pedx1`. PedKEM is the construction; `pedx` is its cod
 
 This document specifies what the code in this repository does: key derivation, the credit sent with a transfer, the owner's balance record, the hash log, the instructions and the account layout. Where this text and the code disagree, one of them has a bug; please report it.
 
-The security argument is not here. It belongs to the design document, which is in preparation. [Security considerations](#security-considerations) lists what the formats rely on and what they do not provide.
+The security argument is not here. It is in [DESIGN.md](DESIGN.md). [Security considerations](#security-considerations) lists what the formats rely on and what they do not provide.
 
 ## Conventions
 
@@ -396,7 +396,7 @@ This section states what the formats rely on. It is not a proof.
 
 **Owner record.** The mask is a PRF output over `(mint, account, new_seq, C_new)`. It repeats only for the same commitment, hence the same opening. There is no authentication tag: only the owner can write the record, and the reader checks the opening against `available`.
 
-**After a discrete-log break.** Commitments stop binding and range proofs stop being sound, so amounts stay hidden but tokens can be forged. The anchors `a` and `A` do not depend on discrete log; what a migration can build on them is a subject of the design document.
+**After a discrete-log break.** Commitments stop binding and range proofs stop being sound, so amounts stay hidden but tokens can be forged. The anchors `a` and `A` do not depend on discrete log; what a migration can build on them is discussed in [DESIGN.md](DESIGN.md#7-migration-and-q-day).
 
 **Not provided.** Post-quantum soundness; auditor access; availability of transaction history, on which receivers and senders depend; protection of a receiver against a flood of credits beyond the `max_pending` limit and the exclusion mechanism; distribution and rotation of encapsulation keys.
 

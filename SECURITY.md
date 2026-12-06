@@ -8,7 +8,7 @@ Report vulnerabilities privately through GitHub: **Security → Report a vulnera
 
 Useful to include: the affected part (construction, program, client cryptography, wire format), a minimal reproduction or argument, and the impact (amount disclosure, theft, loss of funds, denial of service).
 
-In scope: flaws in the construction itself, not only in this code. The security argument is not published yet; the design document is in preparation. Until it is, [SPEC.md](SPEC.md) and its security considerations are the reference, and a break of anything claimed there is the most valuable report.
+In scope: flaws in the construction itself, not only in this code. The security argument is in [DESIGN.md](DESIGN.md), and [SPEC.md](SPEC.md) with its security considerations defines the formats. A break of anything claimed in either is the most valuable report.
 
 ## Known limitations
 

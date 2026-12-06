@@ -72,7 +72,7 @@ The adversary holds the whole ledger and, later, a quantum computer.
 
 Not hidden, by design: sender and receiver addresses, timing, deposit and withdrawal amounts, and which credits a receiver accepted or returned. A balance that consists only of the owner's own deposits has a zero blinding and is public too.
 
-A discrete-log break does not reveal amounts. It does let an attacker open a commitment to a different amount and forge range proofs, that is, create tokens, and it breaks Ed25519 signatures. PedKEM does not address that. The migration plan is part of the design document, which is in preparation.
+A discrete-log break does not reveal amounts. It does let an attacker open a commitment to a different amount and forge range proofs, that is, create tokens, and it breaks Ed25519 signatures. PedKEM does not address that. What the formats prepare for a migration is described in [DESIGN.md](DESIGN.md#7-migration-and-q-day); the migration itself is not implemented.
 
 ## Results
 
@@ -109,8 +109,8 @@ Test strength: 171 mutants in the wire parser and the host-testable program func
 - **H3 is a devnet result** for 200 transfer credits from one sender to a receiver that had not applied before. The mainnet probes test block and transaction availability by slot, not the per-address index that recovery uses.
 - **H4 is undetermined on Helius**, and the public verdict rests on the 31 observed sends of 44.
 - **WASM timing** was measured under Node.js, not in a browser.
-- **Unaudited dependencies.** The `x-wing` and `ml-kem` crates have no independent audit. PedKEM calls X-Wing's derandomized encapsulation through the crates' `hazmat` API, with coins from a keyed PRF over fresh randomness. FIPS 203 reserves the underlying derandomized ML-KEM interface for testing; the argument for this use belongs to the design document.
-- **The design document** with the security argument is in preparation.
+- **Unaudited dependencies.** The `x-wing` and `ml-kem` crates have no independent audit. PedKEM calls X-Wing's derandomized encapsulation through the crates' `hazmat` API, with coins from a keyed PRF over fresh randomness. FIPS 203 reserves the underlying derandomized ML-KEM interface for testing; the argument for this use is in [DESIGN.md](DESIGN.md#56-hedged-encapsulation-and-fips-203).
+- **Proof sketches only.** The security argument in [DESIGN.md](DESIGN.md) consists of proof sketches under stated assumptions. It has not been peer reviewed.
 
 ## Repository
 
@@ -171,7 +171,7 @@ The WASM benchmark commands are in [`xwing-wasm.yml`](.github/workflows/xwing-wa
 - [devnet/PROTOCOL.md](devnet/PROTOCOL.md): method for H3 and H4 on devnet and for the read-only mainnet probes.
 - [data/README.md](data/README.md): raw run outputs.
 - [pedx-core/vectors/README.md](pedx-core/vectors/README.md): test vectors and their sources.
-- Design document with the security argument: in preparation.
+- [DESIGN.md](DESIGN.md): design rationale, threat model and security argument; proposed changes.
 
 ## Related work
 
