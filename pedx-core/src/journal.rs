@@ -6,6 +6,8 @@ const PARKED_GENESIS: [u8; 19] = tag(b"pedx1/park-genesis");
 const PENDING_APPEND: [u8; 11] = tag(b"pedx1/pend");
 const PARKED_APPEND: [u8; 11] = tag(b"pedx1/park");
 const DEPOSIT: [u8; 14] = tag(b"pedx1/deposit");
+const TRANSFER: [u8; 15] = tag(b"pedx1/transfer");
+const TRANSFER_BODY: [u8; 20] = tag(b"pedx1/transfer-body");
 const META: [u8; 11] = tag(b"pedx1/meta");
 
 #[derive(Clone, Copy)]
@@ -67,8 +69,15 @@ pub fn deposit_rest(amount: u64) -> Bytes32 {
     sha256(&[&DEPOSIT, &amount.to_le_bytes()])
 }
 
-pub fn transfer_rest(ct: &[u8; 1120], enc: &[u8; 40], nonce: &[u8; 16], a: &Bytes32) -> Bytes32 {
-    sha256(&[&sha256(&[ct, enc, nonce]), a])
+pub fn transfer_rest(
+    ek_version: &[u8; 4],
+    ct: &[u8; 1120],
+    enc: &[u8; 40],
+    nonce: &[u8; 16],
+    a: &Bytes32,
+) -> Bytes32 {
+    let body = sha256(&[&TRANSFER_BODY, ek_version, ct, enc, nonce]);
+    sha256(&[&TRANSFER, &body, a])
 }
 
 pub fn meta(kind: u8, src: &Bytes32, incarnation: &[u8; 8], rest: &Bytes32) -> Bytes32 {

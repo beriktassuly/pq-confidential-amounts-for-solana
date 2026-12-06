@@ -1,10 +1,12 @@
 """Independent re-derivation of pedx-core/vectors/pedx-protocol.txt from SPEC.md only.
 
-Written from SPEC.md without the Rust code: HKDF, SHA-256 and Ristretto255 (RFC 9496)
-in pure Python; ML-KEM-768 and X25519 from the `cryptography` package (tested with 50.0.1).
+Written from SPEC.md without the Rust code: HKDF, SHA-256, Ristretto255 (RFC 9496) and the
+derandomized ML-KEM-768 encapsulation (FIPS 203, Algorithms 14 and 17) in pure Python; X25519
+and ML-KEM-768 decapsulation from the `cryptography` package (tested with 50.0.1).
 Also checks the vendored X-Wing draft-11 known-answer tests.
 
-Usage: python3 -I scripts/verify-spec.py <repo-root>
+Usage: python3 -I scripts/verify-spec.py <repo-root>           compare with the vector file
+       python3 -I scripts/verify-spec.py <repo-root> --write   write the vector file
 """
 import sys, hashlib, hmac
 from pathlib import Path
@@ -12,10 +14,14 @@ from cryptography.hazmat.primitives.asymmetric import mlkem, x25519
 from cryptography.hazmat.primitives import serialization
 
 root = Path(sys.argv[1])
+write = sys.argv[2:] == ["--write"]
+assert write or not sys.argv[2:], "usage: verify-spec.py <repo-root> [--write]"
+vector_path = root / "pedx-core/vectors/pedx-protocol.txt"
 vec = {}
-for line in (root / "pedx-core/vectors/pedx-protocol.txt").read_text().splitlines():
-    k, v = line.split(" ")
-    vec[k] = bytes.fromhex(v)
+if not write:
+    for line in vector_path.read_text().splitlines():
+        k, v = line.split(" ")
+        vec[k] = bytes.fromhex(v)
 
 def sha256(*parts):
     h = hashlib.sha256()
@@ -109,39 +115,115 @@ G = rdecode(G_BYTES)
 H = from_uniform(hashlib.sha3_512(G_BYTES).digest())   # solana-zk-sdk Pedersen H
 def commit(x, r): return rencode(padd(pmul(x, G), pmul(r, H)))
 
+# ---------- ML-KEM-768 derandomized encapsulation (FIPS 203) ----------
+Q = 3329
+def brv7(i): return int(f"{i:07b}"[::-1], 2)
+ZETA = [pow(17, brv7(i), Q) for i in range(128)]
+GAMMA = [pow(17, 2 * brv7(i) + 1, Q) for i in range(128)]
+def bits(b): return [(x >> i) & 1 for x in b for i in range(8)]
+def unbits(v): return bytes(sum(v[8 * i + j] << j for j in range(8)) for i in range(len(v) // 8))
+def byte_decode(b, d):
+    v = bits(b)
+    return [sum(v[i * d + j] << j for j in range(d)) for i in range(256)]
+def byte_encode(f, d): return unbits([(c >> j) & 1 for c in f for j in range(d)])
+def compress(v, d): return (((v << d) + Q // 2) // Q) % (1 << d)
+def decompress(v, d): return (v * Q + (1 << (d - 1))) >> d
+def ntt(f):
+    f = list(f); i = 1; n = 128
+    while n >= 2:
+        for start in range(0, 256, 2 * n):
+            z = ZETA[i]; i += 1
+            for j in range(start, start + n):
+                t = z * f[j + n] % Q
+                f[j + n] = (f[j] - t) % Q; f[j] = (f[j] + t) % Q
+        n //= 2
+    return f
+def ntt_inv(f):
+    f = list(f); i = 127; n = 2
+    while n <= 128:
+        for start in range(0, 256, 2 * n):
+            z = ZETA[i]; i -= 1
+            for j in range(start, start + n):
+                t = f[j]
+                f[j] = (t + f[j + n]) % Q; f[j + n] = z * (f[j + n] - t) % Q
+        n *= 2
+    return [c * 3303 % Q for c in f]
+def ntt_mul(f, g):
+    h = [0] * 256
+    for i in range(128):
+        a0, a1, b0, b1 = f[2 * i], f[2 * i + 1], g[2 * i], g[2 * i + 1]
+        h[2 * i] = (a0 * b0 + a1 * b1 % Q * GAMMA[i]) % Q
+        h[2 * i + 1] = (a0 * b1 + a1 * b0) % Q
+    return h
+def poly_add(f, g): return [(a + b) % Q for a, b in zip(f, g)]
+def sample_ntt(seed):
+    stream = hashlib.shake_128(seed).digest(840); out = []; i = 0
+    while len(out) < 256:
+        d1 = stream[i] + 256 * (stream[i + 1] % 16); d2 = stream[i + 1] // 16 + 16 * stream[i + 2]; i += 3
+        if d1 < Q: out.append(d1)
+        if d2 < Q and len(out) < 256: out.append(d2)
+    return out
+def sample_cbd2(seed, n):
+    v = bits(hashlib.shake_256(seed + bytes([n])).digest(128))
+    return [(v[4 * i] + v[4 * i + 1] - v[4 * i + 2] - v[4 * i + 3]) % Q for i in range(256)]
+def mlkem768_encaps_derand(pk, m):
+    t = [byte_decode(pk[384 * i:384 * (i + 1)], 12) for i in range(3)]
+    assert len(pk) == 1184 and all(c < Q for f in t for c in f)
+    rho = pk[1152:]
+    g = hashlib.sha3_512(m + hashlib.sha3_256(pk).digest()).digest(); key, coins = g[:32], g[32:]
+    A = [[sample_ntt(rho + bytes([j, i])) for j in range(3)] for i in range(3)]
+    y = [ntt(sample_cbd2(coins, n)) for n in range(3)]
+    e1 = [sample_cbd2(coins, 3 + n) for n in range(3)]
+    e2 = sample_cbd2(coins, 6)
+    u = []
+    for i in range(3):
+        acc = [0] * 256
+        for j in range(3): acc = poly_add(acc, ntt_mul(A[j][i], y[j]))
+        u.append(poly_add(ntt_inv(acc), e1[i]))
+    acc = [0] * 256
+    for j in range(3): acc = poly_add(acc, ntt_mul(t[j], y[j]))
+    v = poly_add(poly_add(ntt_inv(acc), e2), [decompress(b, 1) for b in bits(m)])
+    c = b"".join(byte_encode([compress(x, 10) for x in f], 10) for f in u)
+    return key, c + byte_encode([compress(x, 4) for x in v], 4)
+
 # ---------- X-Wing (draft-connolly-cfrg-xwing-kem) ----------
 XWING_LABEL = bytes.fromhex("5c2e2f2f5e5c")
+RAW = dict(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
 def xwing_keys(seed):
     exp = hashlib.shake_256(seed).digest(96)
     sk_m = mlkem.MLKEM768PrivateKey.from_seed_bytes(exp[:64])
     sk_x = x25519.X25519PrivateKey.from_private_bytes(exp[64:])
-    pk_m = sk_m.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-    pk_x = sk_x.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-    return sk_m, sk_x, pk_m, pk_x
+    return sk_m, sk_x, sk_m.public_key().public_bytes(**RAW), sk_x.public_key().public_bytes(**RAW)
+def xwing_encaps_derand(pk, eseed):
+    pk_m, pk_x = pk[:1184], pk[1184:]
+    ek_x = x25519.X25519PrivateKey.from_private_bytes(eseed[32:])
+    ct_x = ek_x.public_key().public_bytes(**RAW)
+    ss_x = ek_x.exchange(x25519.X25519PublicKey.from_public_bytes(pk_x))
+    ss_m, ct_m = mlkem768_encaps_derand(pk_m, eseed[:32])
+    return hashlib.sha3_256(ss_m + ss_x + ct_x + pk_x + XWING_LABEL).digest(), ct_m + ct_x
 def xwing_decaps(seed, ct):
     sk_m, sk_x, pk_m, pk_x = xwing_keys(seed)
     ss_m = sk_m.decapsulate(ct[:1088]); ct_x = ct[1088:]
     ss_x = sk_x.exchange(x25519.X25519PublicKey.from_public_bytes(ct_x))
-    return hashlib.sha3_256(ss_m + ss_x + ct_x + pk_x + XWING_LABEL).digest(), ss_m
+    return hashlib.sha3_256(ss_m + ss_x + ct_x + pk_x + XWING_LABEL).digest()
 
 results = []
-def check(name, got, want=None):
-    want = vec[name] if want is None else want
-    results.append((name, got == want))
+derived = []
+def check(name, got):
+    derived.append((name, got))
+    if not write: results.append((name, got == vec[name]))
 
-# official X-Wing KATs vendored in the repo
+# official X-Wing KATs vendored in the repo: key generation, EncapsulateDerand, Decapsulate
 kat = [l.split(" ") for l in (root / "pedx-core/vectors/x-wing-draft-11.txt").read_text().splitlines() if l]
 for i in range(0, len(kat), 5):
     seed, eseed, ek, ct, ss = (bytes.fromhex(kat[i + j][1]) for j in range(5))
     _, _, pk_m, pk_x = xwing_keys(seed)
-    got_ss, ss_m = xwing_decaps(seed, ct)
-    eph = x25519.X25519PrivateKey.from_private_bytes(eseed[32:]).public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-    m_ok = hashlib.sha3_512(eseed[:32] + hashlib.sha3_256(pk_m).digest()).digest()[:32] == ss_m
-    results.append((f"xwing-kat-{i//5+1}", pk_m + pk_x == ek and got_ss == ss and eph == ct[1088:] and m_ok))
+    results.append((f"xwing-kat-{i//5+1}", pk_m + pk_x == ek and xwing_encaps_derand(ek, eseed) == (ss, ct) and xwing_decaps(seed, ct) == ss))
 
 ikm = bytes(range(64))
 mint, src, dst, version = b"\x11" * 32, b"\x22" * 32, b"\x33" * 32, 7
 rho, nonce, x, out_counter = b"\x44" * 64, b"\x55" * 16, 67, 5
+inc = (0x1020304050607080).to_bytes(8, "little")
 
 prk = hkdf_extract(b"pedx1/root", ikm); check("prk", prk)
 k_es = PRF(prk, "pedx1/eseed", b"", 64); check("k_es", k_es)
@@ -150,24 +232,24 @@ k_ae = PRF(prk, "pedx1/ae", b"", 64); check("k_ae", k_ae)
 k_salt = PRF(prk, "pedx1/anchor-salt", b"", 64); check("k_salt", k_salt)
 seed_X = PRF(prk, "pedx1/xwing", u32(version), 32); check("seed_X", seed_X)
 _, _, pk_m, pk_x = xwing_keys(seed_X); ek = pk_m + pk_x; check("ek", ek)
-check("ek_hash", sha256(ek))
+ek_hash = sha256(ek); check("ek_hash", ek_hash)
 
-r_int = int.from_bytes(xor(rho, PRF(k_r, "pedx1/r", mint + src + u64(out_counter) + sha256(dst + u64(x) + nonce), 64)), "little") % L
+r_digest = sha256(tag("pedx1/r-digest"), dst, u64(x), nonce)
+r_int = int.from_bytes(xor(rho, PRF(k_r, "pedx1/r", mint + src + u64(out_counter) + r_digest, 64)), "little") % L
 r = r_int.to_bytes(32, "little"); check("r", r)
 C = commit(x, r_int); check("C", C)
-eseed = PRF(k_es, "pedx1/eseed", nonce + sha256(mint + src + dst + u64(x) + r), 64); check("eseed", eseed)
-ct = vec["ct"]
-ss, ss_m = xwing_decaps(seed_X, ct); check("ss", ss)
-eph = x25519.X25519PrivateKey.from_private_bytes(eseed[32:]).public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-results.append(("ct: X25519 half = pk(eseed[32:])", eph == ct[1088:]))
-results.append(("ct: ML-KEM m = eseed[:32]", hashlib.sha3_512(eseed[:32] + hashlib.sha3_256(pk_m).digest()).digest()[:32] == ss_m))
-K = hkdf_expand(hkdf_extract(b"pedx1/chan", ss), mint + src + dst + C + u32(version) + nonce, 72); check("K", K)
+eseed_digest = sha256(tag("pedx1/eseed-digest"), mint, src, dst, u64(x), r, ek_hash, u32(version))
+eseed = PRF(k_es, "pedx1/eseed", nonce + eseed_digest, 64); check("eseed", eseed)
+ss, ct = xwing_encaps_derand(ek, eseed); check("ct", ct); check("ss", ss)
+results.append(("ct decapsulates to ss", xwing_decaps(seed_X, ct) == ss))
+info = mint + src + dst + C + u32(version) + nonce + ek_hash + sha256(ct)
+K = hkdf_expand(hkdf_extract(b"pedx1/chan", ss), info, 72); check("K", K)
 enc = xor(u64(x), K[:8]) + xor(r, K[8:40]); check("enc", enc)
 a = sha256(tag("pedx1/credit-anchor"), dst, C, u64(x), r, K[40:]); check("credit_anchor", a)
 
-inc = (0x1020304050607080).to_bytes(8, "little")
 rest_dep = sha256(tag("pedx1/deposit"), u64(13)); check("rest_deposit", rest_dep)
-rest_tr = sha256(sha256(ct, enc, nonce), a); check("rest_transfer", rest_tr)
+body = sha256(tag("pedx1/transfer-body"), u32(version), ct, enc, nonce)
+rest_tr = sha256(tag("pedx1/transfer"), body, a); check("rest_transfer", rest_tr)
 def meta(kind, s, i, rest): return sha256(tag("pedx1/meta"), bytes([kind]), s, i, rest)
 m_dep = meta(1, dst, inc, rest_dep); check("meta_deposit", m_dep)
 m_tr = meta(2, src, inc, rest_tr); check("meta_transfer", m_tr)
@@ -180,13 +262,21 @@ a3 = sha256(tag("pedx1/pend"), a2, C, m_ret); check("append_3", a3)
 Cp = rdecode(C); check("pending_agg", rencode(padd(padd(pmul(13, G), Cp), Cp)))
 pg = sha256(tag("pedx1/park-genesis"), dst, inc, u64(0)); check("park_genesis", pg)
 check("park_append", sha256(tag("pedx1/park"), pg, C, m_ret))
-ctx = mint + dst + u64(9)
+ctx = mint + dst + inc + u64(9)
 pad = PRF(k_ae, "pedx1/ae", ctx + C, 40); check("owner_pad", pad)
 check("ae", xor(u64(x) + r, pad))
 salt = PRF(k_salt, "pedx1/anchor-salt", ctx, 32); check("salt", salt)
 check("A", sha256(tag("pedx1/anchor"), ctx, u64(x), r, salt))
 
+text = "".join(f"{name} {value.hex()}\n" for name, value in derived)
 bad = [n for n, ok in results if not ok]
 for n, ok in results: print(("OK   " if ok else "FAIL ") + n)
-print(f"\n{len(results) - len(bad)} of {len(results)} checks pass; vector file has {len(vec)} fields")
-sys.exit(1 if bad else 0)
+if write:
+    assert not bad, "refusing to write: a known-answer or consistency check failed"
+    vector_path.write_text(text)
+    print(f"\n{len(results)} checks pass; wrote {len(derived)} fields to {vector_path}")
+    sys.exit(0)
+same = text == vector_path.read_text()
+print(f"\n{len(results) - len(bad)} of {len(results)} checks pass; vector file has {len(vec)} fields"
+      + ("" if same else "; the file differs from the derived text (order, names or formatting)"))
+sys.exit(1 if bad or not same else 0)

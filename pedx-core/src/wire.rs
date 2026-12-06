@@ -14,6 +14,9 @@ pub const ACTIVE: u8 = 0;
 pub const GRACE: u8 = 1;
 pub const FROZEN: u8 = 2;
 
+/// Largest `max_pending` that InitAccount accepts; the smallest is 1.
+pub const MAX_PENDING_LIMIT: u64 = 256;
+
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 pub struct OwnerWrite {
@@ -35,6 +38,7 @@ pub struct Init {
 pub struct Transfer {
     pub commitment: Bytes32,
     pub ek_version: [u8; 4],
+    pub src_inc: [u8; 8],
     pub ct: [u8; 1120],
     pub enc: [u8; 40],
     pub nonce: [u8; 16],
@@ -226,6 +230,6 @@ pub struct MintConfig {
 }
 
 const _: () = assert!(core::mem::size_of::<AccountState>() == 456);
-const _: () = assert!(core::mem::size_of::<Transfer>() == 1324);
+const _: () = assert!(core::mem::size_of::<Transfer>() == 1332);
 const _: () = assert!(core::mem::size_of::<AcceptedEntry>() == 64);
 const _: () = assert!(core::mem::size_of::<ExcludedEntry>() == 105);

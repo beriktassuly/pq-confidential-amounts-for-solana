@@ -52,10 +52,14 @@ pub(super) fn transfer_pq(
         return Err(reject(PedxError::IdentityRemainder));
     }
     check_range::<BatchedRangeProofU128Data>(instructions, &[remaining, commitment])?;
+    if transfer.src_inc != source.state.incarnation {
+        return Err(reject(PedxError::SourceIncarnation));
+    }
     let counter = u64::from_le_bytes(source.state.out_counter)
         .checked_add(1)
         .ok_or(ProgramError::ArithmeticOverflow)?;
     let rest = journal::transfer_rest(
+        &transfer.ek_version,
         &transfer.ct,
         &transfer.enc,
         &transfer.nonce,
@@ -67,13 +71,10 @@ pub(super) fn transfer_pq(
         &source.state.incarnation,
         &rest,
     );
-    let mut destination;
-    let receiver = if src.key == dst.key {
-        &mut *source
-    } else {
-        destination = account_state(program_id, dst)?;
-        &mut *destination
-    };
+    if src.key == dst.key {
+        return Err(reject(PedxError::SelfTransfer));
+    }
+    let mut receiver = account_state(program_id, dst)?;
     require_initialized(&receiver.state)?;
     if receiver.mint != *mint.key.as_array() || receiver.state.ek_version != transfer.ek_version {
         return Err(reject(PedxError::RecipientMismatch));

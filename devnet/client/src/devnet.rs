@@ -425,6 +425,7 @@ pub fn install(program: Address, output: &Path, deploy_signature: String) -> Res
             .owner_write(
                 mint_address.as_array(),
                 sender_address.as_array(),
+                &state.incarnation,
                 u64::from_le_bytes(state.anchor_seq),
                 &opening,
             )
@@ -485,13 +486,21 @@ pub fn series(provider: &str, deployment: &Path, output: &Path, count: u32) -> R
             .open_balance(
                 mint.as_array(),
                 src.as_array(),
+                &state.incarnation,
                 seq,
                 &state.available,
                 &state.ae,
             )
             .context("sender balance opening is invalid")?;
         ensure!(
-            state.anchor == sender.balance_anchor(mint.as_array(), src.as_array(), seq, &available),
+            state.anchor
+                == sender.balance_anchor(
+                    mint.as_array(),
+                    src.as_array(),
+                    &state.incarnation,
+                    seq,
+                    &available,
+                ),
             "sender anchor mismatch"
         );
         let channel = Channel {
@@ -530,12 +539,19 @@ pub fn series(provider: &str, deployment: &Path, output: &Path, count: u32) -> R
         let payload = Transfer {
             commitment: e.commitment,
             ek_version: version.to_le_bytes(),
+            src_inc: state.incarnation,
             ct: e.ct,
             enc: e.enc,
             nonce: e.nonce,
             credit_anchor: e.anchor,
             owner: sender
-                .owner_write(mint.as_array(), src.as_array(), seq, &remaining)
+                .owner_write(
+                    mint.as_array(),
+                    src.as_array(),
+                    &state.incarnation,
+                    seq,
+                    &remaining,
+                )
                 .context("invalid owner sequence")?,
         };
         let mut accounts = owner_accounts(src, payer.pubkey(), mint);

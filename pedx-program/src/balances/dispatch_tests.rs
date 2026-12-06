@@ -253,6 +253,17 @@ fn deposit_moves_public_funds_into_the_pending_log() {
 }
 
 #[test]
+fn zero_deposit_is_refused() {
+    let mut account = funded();
+    let before = account;
+    assert_eq!(
+        deposit(&mut account, DST.as_array(), 0),
+        Err(reject(PedxError::ZeroDeposit))
+    );
+    assert_eq!(bytes_of(&account), bytes_of(&before));
+}
+
+#[test]
 fn pending_quota_counts_only_ordinary_credits() {
     let mut account = mock(&DST, DST_INC);
     account.state.max_pending = 2u64.to_le_bytes();
@@ -458,4 +469,31 @@ fn initial_state_sets_every_field_and_clears_the_rest() {
     let mut later = AccountState::zeroed();
     write_initial_state(&mut later, DST.as_array(), &init, &1235u64.to_le_bytes()).unwrap();
     assert_ne!(later.incarnation, state.incarnation);
+}
+
+#[test]
+fn initial_state_requires_max_pending_in_range() {
+    let slot = 1234u64.to_le_bytes();
+    for (max_pending, accepted) in [
+        (0, false),
+        (1, true),
+        (wire::MAX_PENDING_LIMIT, true),
+        (wire::MAX_PENDING_LIMIT + 1, false),
+        (u64::MAX, false),
+    ] {
+        let init = wire::Init {
+            ek_hash: [1; 32],
+            ek_version: 7u32.to_le_bytes(),
+            max_pending: max_pending.to_le_bytes(),
+        };
+        let mut state = AccountState::zeroed();
+        let result = write_initial_state(&mut state, DST.as_array(), &init, &slot);
+        if accepted {
+            result.unwrap();
+            assert_eq!(state.max_pending, init.max_pending);
+        } else {
+            assert_eq!(result, Err(reject(PedxError::MaxPendingRange)));
+            assert_eq!(bytes_of(&state), bytes_of(&AccountState::zeroed()));
+        }
+    }
 }

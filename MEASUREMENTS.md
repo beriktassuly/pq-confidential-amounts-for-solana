@@ -2,6 +2,8 @@
 
 Compute-unit (CU) and size figures are enforced by tests: `bash scripts/check.sh cu` fails if any of them differs from [`pedx-tests/baselines`](pedx-tests/baselines). Timings, fuzz and mutation counts and network results are outputs of the runs described in each section. H0 is a comparison with the Agave source.
 
+**Versions.** The devnet and mainnet measurements (H3, H4 and the mainnet probes) and all files in [`data`](data) were made on release v0.1.0. Release v0.2.0 changed the formats ([SPEC.md](SPEC.md#versions)); these runs were not repeated.
+
 **Environment.** Rust 1.97.1; LiteSVM 0.18.2 with the Agave 4.3.2 runtime; `cargo-build-sbf` 4.4.0, platform tools v1.57, SBPF v3. Transactions are v1 ([SIMD-0385](https://github.com/solana-foundation/solana-improvement-documents/blob/main/proposals/0385-transaction-v1.md)), serialized with `wincode`, one Ed25519 signature. Native proofs are verified by the real ZK ElGamal Proof Program inside LiteSVM; clients build real openings and X-Wing ciphertexts.
 
 ## Summary
@@ -11,7 +13,7 @@ Refutation thresholds were fixed before measuring. Method changes made after dat
 | | Hypothesis | Refuted if | Measured | Status |
 | --- | --- | --- | --- | --- |
 | H0 | Syscall prices | deviation > 10% | 0% | Confirmed (source comparison) |
-| H1 | TransferPq in one v1 | > 4,096 B | 2,677 B | Confirmed |
+| H1 | TransferPq in one v1 | > 4,096 B | 2,685 B | Confirmed |
 | H2 | Proofs over bare commitments | a proof type fails | all work; identity not representable | Confirmed with limit (S16) |
 | H3 | Recovery from RPC history | any of 200 credits missing or a check fails | 200 of 200 on both RPCs at 61 h | Confirmed on devnet |
 | H4 | Send → finalized | median of lower bounds > 1 s; confirmed if median of upper bounds ≤ 1 s | public 615–929 ms; Helius 682–1,057 ms | Confirmed on public; undetermined on Helius |
@@ -33,13 +35,15 @@ The estimates were compared by hand with [Agave `a2033000`](https://github.com/a
 
 | | Estimate | Measured |
 | --- | ---: | ---: |
-| TransferPq data | ≈1,327 B | 1,325 B |
-| v1 transaction: U128 proof + TransferPq, Ed25519 | ≈2,690 B | 2,677 B |
-| same with a 666 B signature (Falcon-512 substitution) | ≈3,292 B | 3,279 B |
+| TransferPq data | ≈1,327 B | 1,333 B |
+| v1 transaction: U128 proof + TransferPq, Ed25519 | ≈2,690 B | 2,685 B |
+| same with a 666 B signature (Falcon-512 substitution) | ≈3,292 B | 3,287 B |
 
-The signature substitution is computed, not executed. With it, 817 B of the 4,096 B limit remain. It replaces the 64-byte signature only. A Falcon-512 public key is 897 B; if a future transaction format had to carry it next to the signature, the total would exceed the limit.
+The signature substitution is computed, not executed. With it, 809 B of the 4,096 B limit remain. It replaces the 64-byte signature only. A Falcon-512 public key is 897 B; if a future transaction format had to carry it next to the signature, the total would exceed the limit.
 
-The native U128 proof is 1,001 B of data and 200,000 CU; the whole transfer costs 204,273 CU.
+The native U128 proof is 1,001 B of data and 200,000 CU; the whole transfer costs 204,323 CU.
+
+The estimates were made for v0.1.0, which had no `src_inc` field; v0.2.0 adds its 8 bytes. v0.1.0 measured 1,325 B of data, 2,677 B and 3,279 B for the two transactions, and 204,273 CU.
 
 ## H2: native proofs over bare Pedersen commitments
 
@@ -56,10 +60,10 @@ The native U128 proof is 1,001 B of data and 200,000 CU; the whole transfer cost
 
 | S16 path | CU |
 | --- | ---: |
-| full withdrawal, identity remainder, no proof | 3,845 |
-| partial withdrawal with U64 | 115,448 (111,000 native) |
+| full withdrawal, identity remainder, no proof | 3,846 |
+| partial withdrawal with U64 | 115,449 (111,000 native) |
 
-Tests check the specific error code for each rejection: a full withdrawal with a non-zero opening and no proof, and a partial withdrawal without a proof (both `RangeProofUnavailable`); a zero withdrawal (`ZeroWithdraw`); a transfer with identity `C` (`IdentityCredit`). A client test forces `x = b`, `r = r_b` on the first attempt and checks that a fresh nonce yields an openable credit. The program-side rejection of an identity remainder in TransferPq (`IdentityRemainder`) has no test.
+Tests check the specific error code for each rejection: a full withdrawal with a non-zero opening and no proof, and a partial withdrawal without a proof (both `RangeProofUnavailable`); a zero withdrawal (`ZeroWithdraw`); a transfer with identity `C` (`IdentityCredit`). A client test forces `x = b`, `r = r_b` on the first attempt and checks that a fresh nonce yields an openable credit. The program-side rejection of an identity remainder in TransferPq (`IdentityRemainder`) is tested with a credit equal to the whole balance.
 
 ## H3 and H4: devnet
 
@@ -133,7 +137,7 @@ The probes fetch blocks and transactions by slot. They do not test `getSignature
 | marginal cost, excluded record with return | ≈1,600 CU | 2,554.1 CU |
 | sender transactions per receiver transaction | ≥ 25:1 | 26:1 with Seal, 27:1 with sealed ready |
 
-Capacity is measured with a different source account for every record, the worst case for transaction size. The test asserts a weaker source bound than the threshold above (at least 20 sources, and at least 25 with Seal); its cost bounds are the ones in the summary. The measured 27 and 26 are pinned by the baseline file.
+Capacity is measured with a different source account for every record, the worst case for transaction size. The test asserts the source bound of the summary, at least 26 sources with and without Seal, and the cost bounds of the summary. The measured 27 and 26 are pinned by the baseline file.
 
 Marginal cost is `(CU(27) − CU(1)) / 26`: accepts 2,886 → 25,872 CU, returns 3,893 → 70,299 CU. Two TransferPq with their U128 proofs need 4,652 B of instruction data, so each credit is one sender transaction.
 
@@ -192,7 +196,7 @@ Additional checks reject a credit after replacing the commitment, the receiver, 
 
 The test checks one thing exactly: for both candidate sequences there are blindings that match every disclosed logarithm. This is the perfect hiding of the commitments, checked on 10,000 transcripts.
 
-The test also runs one fixed distinguisher: a bit of a SHA-256 hash over all PedKEM credit and owner fields, the disclosed logarithms and the static and ephemeral X25519 secrets. Over 10,000 trials it guessed right 4,982 times (49.82%), within ±1.5 pp of chance. A hash bit is at chance whatever the transcript contains, so this number guards the test harness only. It is not evidence that `ct`, `enc`, `ae` and the anchors hide the amounts; that rests on the assumptions listed in [SPEC.md](SPEC.md#security-considerations). Native range-proof bytes are not modelled.
+The test also runs one fixed distinguisher: a bit of a SHA-256 hash over all PedKEM credit and owner fields, the disclosed logarithms and the static and ephemeral X25519 secrets. Over 10,000 trials it guessed right 5,024 times (50.24%), within ±1.5 pp of chance (4,982 on v0.1.0). A hash bit is at chance whatever the transcript contains, so this number guards the test harness only. It is not evidence that `ct`, `enc`, `ae` and the anchors hide the amounts; that rests on the assumptions listed in [SPEC.md](SPEC.md#security-considerations). Native range-proof bytes are not modelled.
 
 A separate test reproduces both sides of the X25519 exchange and builds a candidate with the same X25519 half and an independent ML-KEM secret; it does not open the original credit.
 
@@ -208,7 +212,7 @@ A mask is the evaluation of a secret random polynomial of degree `d` over a prim
 - **ML-KEM:** `ml-kem` 0.3.4 (final FIPS 203) passes three NIST ACVP KeyGen and three Encapsulation vectors, each with Decapsulation of the same ciphertext.
 - **PedKEM regression:** `pedx-protocol.txt` fixes every derived value (PRK, subkeys, `seed_X`, `ek`, `r`, `C`, `ct`, `ss`, `K`, `enc`, anchors, metas, genesis, digests, aggregate, `ae`, salt, `A`).
 
-- **Independent implementation:** [`scripts/verify-spec.py`](scripts/verify-spec.py), written from SPEC.md alone in Python, reproduces all 32 values of `pedx-protocol.txt` and the three X-Wing KATs (36 checks).
+- **Independent implementation:** [`scripts/verify-spec.py`](scripts/verify-spec.py), written from SPEC.md alone in Python, reproduces all 32 values of `pedx-protocol.txt` and the three X-Wing KATs (36 checks). It computes the ciphertext with its own ML-KEM-768 encapsulation. The expected values of v0.2.0 were written by this script, not by the Rust code, so the Rust vector test is a check of one implementation against the other.
 
 Neither KEM crate has an independent audit. Sources of vendored vectors: [`pedx-core/vectors`](pedx-core/vectors/README.md).
 
@@ -218,28 +222,30 @@ Whole signed transaction, including the native proof or Seal where present. Data
 
 | Path | CU | Data, B | v1, B |
 | --- | ---: | ---: | ---: |
-| InitAccount | 1,574 | 45 | 294 |
-| DepositPq | 4,250 | 9 | 258 |
-| TransferPq + U128 | 204,273 | 1,325 | 2,677 |
-| ApplyPendingPq | 1,755 | 121 | 370 |
-| SealPending | 1,096 | 1 | 250 |
+| InitAccount | 1,581 | 45 | 294 |
+| DepositPq | 4,258 | 9 | 258 |
+| TransferPq + U128 | 204,323 | 1,333 | 2,685 |
+| ApplyPendingPq | 1,757 | 121 | 370 |
+| SealPending | 1,097 | 1 | 250 |
 | Process, 1 accept | 2,886 | 179 | 428 |
 | Process, 27 accepts | 25,872 | 1,846 | 2,095 |
 | Process, mixed chunk | 5,265 | 284 | 566 |
 | Process, 1 return to live source | 3,893 | 220 | 502 |
 | Process, 27 returns to live sources | 70,299 | 2,953 | 4,093 |
-| Seal + Process, 26 returns | 68,843 | 2,848 | 3,963 |
+| Seal + Process, 26 returns | 68,844 | 2,848 | 3,963 |
 | Process, parked: source closed | 3,622 | 220 | 502 |
 | Process, parked: source recreated | 3,696 | 220 | 502 |
 | Process, parked: Return excluded | 3,378 | 220 | 469 |
 | Process, Deposit exclusion rejected | 1,870 | 220 | 469 |
-| WithdrawPq + U64 | 115,448 | 89 | 1,344 |
-| WithdrawPq, identity remainder | 3,845 | 89 | 338 |
+| WithdrawPq + U64 | 115,449 | 89 | 1,344 |
+| WithdrawPq, identity remainder | 3,846 | 89 | 338 |
 | SetMode | 593 | 2 | 218 |
 
 ## Test strength
 
-- **Exact failure causes.** Every negative test checks the instruction index and the specific `PedxError` code. For example, a chunk that does not fold to the cursor gives `ChunkDigest` (6016); an excluded Transfer whose source is missing or read-only gives `MissingReturnSource` (6018) or `ReturnSourceReadOnly` (6019). Codes 6000–6024 are checked for stability and uniqueness.
+Mutation testing, the 10,000-sequence state-machine run and the 300 s fuzzing run below were last done on v0.1.0. On v0.2.0 the CI checks pass: host tests, SBF tests, four property cases per run and 20 s of fuzzing.
+
+- **Exact failure causes.** Every negative test checks the instruction index and the specific `PedxError` code. For example, a chunk that does not fold to the cursor gives `ChunkDigest` (6016); an excluded Transfer whose source is missing or read-only gives `MissingReturnSource` (6018) or `ReturnSourceReadOnly` (6019). Codes 6000–6028 are checked for stability and uniqueness.
 - **Mutation testing** (`cargo-mutants` 27.1.0, weekly):
 
   | Suite | Total | Caught | Unviable | Survived |
@@ -256,8 +262,7 @@ Whole signed transaction, including the native proof or Seal where present. Data
 
 **Not covered.**
 
-- Three rejections in TransferPq have no test: `IdentityRemainder` (6011), `InvalidTransferPoint` (6012) and `RecipientMismatch` (6013).
-- No test completes a transfer from an account to itself.
+- The branch of ProcessSealedChunk that returns an excluded Transfer into the processing account's own pending log has host tests only. Since v0.2.0 no record can reach it, because TransferPq rejects a transfer to the source account.
 - Mutation testing covers the wire parser, the error codes and the program functions that run without the SBF runtime. It does not mutate the hash log (`journal.rs`), the client cryptography (`crypto.rs`), `initialize`, or the inside of `transfer_pq` and `withdraw_pq`, which get whole-function mutants only.
 - Fuzzing covers the instruction parser, not the program.
 - The devnet client and its unit tests are a separate workspace that CI does not build.

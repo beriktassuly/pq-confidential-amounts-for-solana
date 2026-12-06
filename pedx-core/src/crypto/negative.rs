@@ -83,6 +83,8 @@ fn repeated_nonce_does_not_reuse_kem_ciphertext() {
         channel_key(
             &reused_ss,
             &channel,
+            &[0xb2; 32],
+            &[0xc3; 1120],
             &opening.commitment().to_bytes(),
             &nonce,
         )
@@ -99,16 +101,22 @@ fn repeated_seq_does_not_reveal_balance_xor() {
     let keys = RootKeys::derive(&[5; 64]);
     let channel = channel();
     let seq = 8u64;
+    let incarnation = [0x24; 8];
     let encode = |opening: &Opening| {
         if cfg!(feature = "vuln-ae-no-commitment") {
             let pad = prf(
                 &keys.k_ae,
                 &AE,
-                &[&channel.mint, &channel.src, &seq.to_le_bytes()],
+                &[
+                    &channel.mint,
+                    &channel.src,
+                    &incarnation,
+                    &seq.to_le_bytes(),
+                ],
             );
             xor(&opening.to_bytes(), &pad)
         } else {
-            keys.owner_write(&channel.mint, &channel.src, seq - 1, opening)
+            keys.owner_write(&channel.mint, &channel.src, &incarnation, seq - 1, opening)
                 .unwrap()
                 .ae
         }
@@ -130,6 +138,7 @@ fn repeated_seq_does_not_reveal_balance_xor() {
             keys.open_balance(
                 &channel.mint,
                 &channel.src,
+                &incarnation,
                 seq,
                 &first.commitment().to_bytes(),
                 &first_masked
@@ -140,6 +149,7 @@ fn repeated_seq_does_not_reveal_balance_xor() {
             keys.open_balance(
                 &channel.mint,
                 &channel.src,
+                &incarnation,
                 seq,
                 &second.commitment().to_bytes(),
                 &second_masked

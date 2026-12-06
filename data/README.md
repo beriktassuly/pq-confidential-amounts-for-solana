@@ -1,6 +1,6 @@
 # Raw run outputs
 
-Outputs of the GitHub Actions runs behind [MEASUREMENTS.md](../MEASUREMENTS.md), copied unchanged from the run artifacts. They hold public devnet and mainnet data only: signatures, slots, timings and counts. No keys.
+Outputs of the GitHub Actions runs behind [MEASUREMENTS.md](../MEASUREMENTS.md), copied unchanged from the run artifacts. All runs used release v0.1.0. They hold public devnet and mainnet data only: signatures, slots, timings and counts. No keys.
 
 | Path | Contents | Produced by |
 | --- | --- | --- |

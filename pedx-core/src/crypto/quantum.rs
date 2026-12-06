@@ -131,6 +131,8 @@ fn equal_public_flows_with_disclosed_logs_and_x25519() {
     let receiver = receiver_keys.receiver_key(channel.version);
     let receiver_x25519 = x25519_static(&receiver_keys.receiver_seed(channel.version));
     let ek = receiver.0.encapsulation_key();
+    let ek_hash = receiver.fingerprint();
+    let incarnation = [0x24; 8];
     assert_eq!(
         PublicKey::from(&StaticSecret::from(receiver_x25519)).as_bytes(),
         &receiver.public_key()[1184..]
@@ -153,7 +155,7 @@ fn equal_public_flows_with_disclosed_logs_and_x25519() {
             let nonce = entropy[start + 64..start + 80].try_into().unwrap();
             let credit_opening = opening(amount, r);
             let commitment = oracle.commitment(&credit_opening);
-            let eseed = keys.encapsulation_seed(&channel, &nonce, &credit_opening);
+            let eseed = keys.encapsulation_seed(&channel, &ek_hash, &nonce, &credit_opening);
             let credit = keys.seal(&channel, ek, &credit_opening, nonce, commitment);
             let x25519_ephemeral: Bytes32 = eseed[32..].try_into().unwrap();
             assert_eq!(
@@ -165,9 +167,15 @@ fn equal_public_flows_with_disclosed_logs_and_x25519() {
             let balance_opening = opening(available, available_r);
             let balance = oracle.commitment(&balance_opening);
             let seq = i as u64 + 1;
-            let pad = keys.balance_mask(&channel.mint, &channel.src, seq, &balance);
+            let pad = keys.balance_mask(&channel.mint, &channel.src, &incarnation, seq, &balance);
             let ae = xor(&balance_opening.to_bytes(), &pad);
-            let anchor = keys.balance_anchor(&channel.mint, &channel.src, seq, &balance_opening);
+            let anchor = keys.balance_anchor(
+                &channel.mint,
+                &channel.src,
+                &incarnation,
+                seq,
+                &balance_opening,
+            );
             PublicTransfer {
                 credit,
                 balance,
@@ -221,7 +229,7 @@ fn compromised_x25519_without_ml_kem_cannot_open_credit() {
         Some(opening.clone())
     );
 
-    let eseed = sender.encapsulation_seed(&channel, &nonce, &opening);
+    let eseed = sender.encapsulation_seed(&channel, &authentic.fingerprint(), &nonce, &opening);
     let known_ephemeral: Bytes32 = eseed[32..].try_into().unwrap();
     let attacker_eph = StaticSecret::from(known_ephemeral);
     let eph_x = PublicKey::from(&attacker_eph);
@@ -246,5 +254,8 @@ fn compromised_x25519_without_ml_kem_cannot_open_credit() {
         candidate_ss,
         authentic.0.decapsulate(&Ciphertext::from(credit.ct))
     );
-    assert!(open_credit_with_secret(&candidate_ss.0, &channel, &credit).is_none());
+    assert!(
+        open_credit_with_secret(&candidate_ss.0, &authentic.fingerprint(), &channel, &credit)
+            .is_none()
+    );
 }

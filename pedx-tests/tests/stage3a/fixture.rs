@@ -152,12 +152,14 @@ impl Fixture {
     }
 
     pub fn owner_write(&self, wallet: &Wallet, opening: &Opening) -> OwnerWrite {
+        let state = self.state(wallet).state;
         wallet
             .keys
             .owner_write(
                 MINT.as_array(),
                 wallet.address.as_array(),
-                u64::from_le_bytes(self.state(wallet).state.anchor_seq),
+                &state.incarnation,
+                u64::from_le_bytes(state.anchor_seq),
                 opening,
             )
             .unwrap()
@@ -173,6 +175,7 @@ impl Fixture {
                 .open_balance(
                     MINT.as_array(),
                     wallet.address.as_array(),
+                    &state.incarnation,
                     seq,
                     &state.available,
                     &state.ae
@@ -182,9 +185,13 @@ impl Fixture {
         );
         assert_eq!(
             state.anchor,
-            wallet
-                .keys
-                .balance_anchor(MINT.as_array(), wallet.address.as_array(), seq, opening)
+            wallet.keys.balance_anchor(
+                MINT.as_array(),
+                wallet.address.as_array(),
+                &state.incarnation,
+                seq,
+                opening
+            )
         );
     }
 
@@ -284,6 +291,7 @@ impl Fixture {
         let payload = wire::Transfer {
             commitment: envelope.commitment,
             ek_version: channel.version.to_le_bytes(),
+            src_inc: state.incarnation,
             ct: envelope.ct,
             enc: envelope.enc,
             nonce: envelope.nonce,
@@ -296,6 +304,7 @@ impl Fixture {
             src: src.address.to_bytes(),
             src_inc: state.incarnation,
             rest: journal::transfer_rest(
+                &payload.ek_version,
                 &envelope.ct,
                 &envelope.enc,
                 &envelope.nonce,

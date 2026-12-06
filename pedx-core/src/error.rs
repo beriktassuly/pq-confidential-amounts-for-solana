@@ -27,6 +27,10 @@ pub enum PedxError {
     SealedAggregate = 6022,
     ProofProbeMismatch = 6023,
     PublicFunds = 6024,
+    SourceIncarnation = 6025,
+    SelfTransfer = 6026,
+    MaxPendingRange = 6027,
+    ZeroDeposit = 6028,
 }
 
 impl PedxError {

@@ -166,7 +166,6 @@ pub fn recover(
     }
     let mut collisions = Vec::new();
     let mut unopened = Vec::new();
-    let mut source_incarnations = BTreeMap::new();
     let mut log = HashLog::empty(
         Domain::Pending,
         receiver.as_array(),
@@ -194,12 +193,6 @@ pub fn recover(
             group.sort_by_key(|credit| order[credit.signature.as_str()]);
         }
         for credit in group {
-            let source_inc = match source_incarnations.entry(credit.source) {
-                std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    *entry.insert(account(&rpc, &program, &credit.source)?.state.incarnation)
-                }
-            };
             let t = credit.transfer;
             let version = u32::from_le_bytes(t.ek_version);
             let channel = Channel {
@@ -227,8 +220,8 @@ pub fn recover(
             let meta = journal::meta(
                 journal::TRANSFER_KIND,
                 credit.source.as_array(),
-                &source_inc,
-                &journal::transfer_rest(&t.ct, &t.enc, &t.nonce, &t.credit_anchor),
+                &t.src_inc,
+                &journal::transfer_rest(&t.ek_version, &t.ct, &t.enc, &t.nonce, &t.credit_anchor),
             );
             log.append(Domain::Pending, t.commitment, meta)
                 .context("invalid credit commitment")?;

@@ -84,7 +84,7 @@ fn h1_transfer_v1_size() {
         falcon_model,
         stats.cu,
     );
-    assert_eq!(stats.data, 1325);
+    assert_eq!(stats.data, 1333);
     assert!(stats.bytes <= 2690 + 100 && falcon_model <= 3292 + 100 && falcon_model <= V1_LIMIT);
     assert_baseline("transfer_u128", stats);
 }

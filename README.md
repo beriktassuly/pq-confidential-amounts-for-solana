@@ -78,12 +78,14 @@ A discrete-log break does not reveal amounts. It does let an attacker open a com
 
 Hypotheses and refutation thresholds were written down before measuring. Method changes made after data began to arrive are dated in [devnet/PROTOCOL.md](devnet/PROTOCOL.md).
 
+The devnet and mainnet measurements (H3, H4 and the mainnet probes) and all files in [`data`](data) were made on release v0.1.0. Release v0.2.0 changed the formats ([SPEC.md](SPEC.md#versions)) and did not repeat them.
+
 Environment: LiteSVM 0.18.2 with the Agave 4.3.2 runtime, SBPF v3, v1 transactions ([SIMD-0385](https://github.com/solana-foundation/solana-improvement-documents/blob/main/proposals/0385-transaction-v1.md), active on mainnet-beta since 15 September 2026). Details: [MEASUREMENTS.md](MEASUREMENTS.md).
 
 | | Hypothesis | Result | Status |
 | --- | --- | --- | --- |
 | H0 | Syscall prices match Agave | 0% deviation (source comparison) | ✅ |
-| H1 | TransferPq fits one v1 transaction | 2,677 B of 4,096 | ✅ |
+| H1 | TransferPq fits one v1 transaction | 2,685 B of 4,096 | ✅ |
 | H2 | Native proofs work on bare commitments | yes, except the identity point → rule S16 | ✅ with limit |
 | H3 | Receiver recovers all credits from RPC history | devnet: 200 of 200 on both RPCs, 61 h after the first credit; again at 127 h | ✅ on devnet |
 | H4 | Median send → finalized ≤ 1 s | devnet: public RPC 0.62–0.93 s (31 observed sends of 44); Helius 0.68–1.06 s | ✅ public, undetermined Helius |
@@ -91,9 +93,9 @@ Environment: LiteSVM 0.18.2 with the Agave 4.3.2 runtime, SBPF v3, v1 transactio
 | H6 | X-Wing encaps + decaps under 5 ms | 0.514 ms p50 native; 0.829 ms p50 WASM (Node.js) | ✅ native |
 | H7 | `ae` mask safe under `seq` reuse | holds by construction; regression test: 0 of 128 pairs leak | ✅ test |
 
-Key numbers: TransferPq data 1,325 B; transfer 204,273 CU, of which 200,000 is the native U128 check; account state 456 B.
+Key numbers: TransferPq data 1,333 B; transfer 204,323 CU, of which 200,000 is the native U128 check; account state 456 B.
 
-Test strength: 171 mutants in the wire parser and the host-testable program functions, of which 8 did not compile and the other 163 were caught; 10,000 state-machine sequences per weekly run; 72.9 M fuzz inputs on the wire parser. Scope and gaps: [MEASUREMENTS.md](MEASUREMENTS.md#test-strength).
+Test strength (last full runs on v0.1.0): 171 mutants in the wire parser and the host-testable program functions, of which 8 did not compile and the other 163 were caught; 10,000 state-machine sequences per weekly run; 72.9 M fuzz inputs on the wire parser. Scope and gaps: [MEASUREMENTS.md](MEASUREMENTS.md#test-strength).
 
 ## Limitations
 
@@ -171,7 +173,7 @@ The WASM benchmark commands are in [`xwing-wasm.yml`](.github/workflows/xwing-wa
 - [devnet/PROTOCOL.md](devnet/PROTOCOL.md): method for H3 and H4 on devnet and for the read-only mainnet probes.
 - [data/README.md](data/README.md): raw run outputs.
 - [pedx-core/vectors/README.md](pedx-core/vectors/README.md): test vectors and their sources.
-- [DESIGN.md](DESIGN.md): design rationale, threat model and security argument; proposed changes.
+- [DESIGN.md](DESIGN.md): design rationale, threat model and security argument; code changes made and proposed.
 
 ## Related work
 

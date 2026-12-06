@@ -6,6 +6,8 @@ This is the measurement protocol: what was run, with which rules, and how a verd
 - **H4.** Latency from send to `finalized`. Devnet ran the Alpenglow consensus protocol during the runs; the 1 s threshold has no meaning under the earlier protocol.
 - **Mainnet, read only.** History depth of RPC providers and the lag of `finalized` behind `processed`.
 
+The runs described here were made with release v0.1.0. The client in this tree follows the v0.2.0 formats ([SPEC.md](../SPEC.md#versions)): it takes the incarnation of a source from the TransferPq data and does not parse v0.1.0 transfers. To repeat a step against the deployment in [`deployment.json`](deployment.json), use the tag `v0.1.0`.
+
 Thresholds were fixed before collecting data. The method changed after data began to arrive, on 1 and 2 December 2026; each change is dated where it applies.
 
 ## Rules
