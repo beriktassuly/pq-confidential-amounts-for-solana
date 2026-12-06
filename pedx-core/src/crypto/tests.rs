@@ -96,13 +96,21 @@ fn credit_and_owner_opening_round_trip() {
             .fingerprint()
     );
 
+    let incarnation = [0x66; 8];
     let write = keys
-        .owner_write(&channel.mint, &channel.dst, 8, &credit.opening)
+        .owner_write(
+            &channel.mint,
+            &channel.dst,
+            &incarnation,
+            8,
+            &credit.opening,
+        )
         .unwrap();
     let opened = keys
         .open_balance(
             &channel.mint,
             &channel.dst,
+            &incarnation,
             9,
             &credit.envelope.commitment,
             &write.ae,
@@ -111,6 +119,54 @@ fn credit_and_owner_opening_round_trip() {
     assert_eq!(opened, credit.opening);
     assert_eq!(
         write.anchor,
-        keys.balance_anchor(&channel.mint, &channel.dst, 9, &opened)
+        keys.balance_anchor(&channel.mint, &channel.dst, &incarnation, 9, &opened)
+    );
+    // The record of another incarnation of the same address does not open.
+    assert!(keys
+        .open_balance(
+            &channel.mint,
+            &channel.dst,
+            &[0x67; 8],
+            9,
+            &credit.envelope.commitment,
+            &write.ae,
+        )
+        .is_none());
+}
+
+#[test]
+fn coins_and_channel_key_bind_receiver_key_version_and_ciphertext() {
+    let keys = RootKeys::derive(&[7; 64]);
+    let channel = test_channel();
+    let opening = test_opening(7, 9);
+    let commitment = opening.commitment().to_bytes();
+    let nonce = [0x55; 16];
+    let (ek_hash, ct) = ([0xb2; 32], [0xc3; 1120]);
+
+    let eseed = keys.encapsulation_seed(&channel, &ek_hash, &nonce, &opening);
+    let next_version = Channel {
+        version: channel.version + 1,
+        ..channel
+    };
+    assert_ne!(
+        eseed,
+        keys.encapsulation_seed(&channel, &[0xb3; 32], &nonce, &opening)
+    );
+    assert_ne!(
+        eseed,
+        keys.encapsulation_seed(&next_version, &ek_hash, &nonce, &opening)
+    );
+
+    let ss = [0xa1; 32];
+    let key = channel_key(&ss, &channel, &ek_hash, &ct, &commitment, &nonce);
+    let mut other_ct = ct;
+    other_ct[1119] ^= 1;
+    assert_ne!(
+        key,
+        channel_key(&ss, &channel, &[0xb3; 32], &ct, &commitment, &nonce)
+    );
+    assert_ne!(
+        key,
+        channel_key(&ss, &channel, &ek_hash, &other_ct, &commitment, &nonce)
     );
 }

@@ -340,6 +340,7 @@ fn step(
                 transfer.ct = envelope.ct;
                 transfer.enc = envelope.enc;
                 plan.entry.rest = journal::transfer_rest(
+                    &plan.channel.version.to_le_bytes(),
                     &envelope.ct,
                     &envelope.enc,
                     &envelope.nonce,

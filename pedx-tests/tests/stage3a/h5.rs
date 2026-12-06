@@ -138,7 +138,7 @@ fn h5_v1_capacity_cost_and_transaction_ratio() {
     println!("H5 accepted_one: {accepted_one:?}; accepted_batch: {accepted:?}");
     println!("H5 excluded_one: {excluded_one:?}; excluded_batch: {excluded:?}; seal_process: {combined:?}");
     println!("H5 transaction ratio: process={n}:1 seal_process={combined_n}:1; two_sender_pairs_min_bytes={two_credits}");
-    assert!(n >= 20 && combined_n >= 25);
+    assert!(n >= 26 && combined_n >= 26);
     assert!(accepted_marginal <= 2.0 * 823.0 && accepted_average <= 2.0 * 823.0);
     assert!(excluded_marginal <= 2.0 * 1600.0 && excluded_average <= 2.0 * 1600.0);
     for (label, stats) in [

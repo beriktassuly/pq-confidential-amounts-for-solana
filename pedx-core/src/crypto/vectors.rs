@@ -118,22 +118,42 @@ fn make_pedx_vectors() -> String {
         .unwrap();
     let credit = prepared.envelope;
     let opening = prepared.opening;
-    let eseed = keys.encapsulation_seed(&channel, &nonce, &opening);
+    let ek_hash = rx.fingerprint();
+    let eseed = keys.encapsulation_seed(&channel, &ek_hash, &nonce, &opening);
     let (direct_ct, ss) =
         rx.0.encapsulation_key()
             .encapsulate_deterministic(&eseed.into());
-    let key = channel_key(&ss.0, &channel, &credit.commitment, &nonce);
+    let key = channel_key(
+        &ss.0,
+        &channel,
+        &ek_hash,
+        &credit.ct,
+        &credit.commitment,
+        &nonce,
+    );
     assert_eq!(credit.ct, direct_ct.0);
     assert_eq!(rx.open_credit(&channel, &credit), Some(opening.clone()));
-    let owner = keys
-        .owner_write(&channel.mint, &channel.dst, 8, &opening)
-        .unwrap();
-    let salt = keys.balance_salt(&channel.mint, &channel.dst, 9);
-    let owner_pad = keys.balance_mask(&channel.mint, &channel.dst, 9, &credit.commitment);
-
     let incarnation = 0x1020_3040_5060_7080u64.to_le_bytes();
+    let owner = keys
+        .owner_write(&channel.mint, &channel.dst, &incarnation, 8, &opening)
+        .unwrap();
+    let salt = keys.balance_salt(&channel.mint, &channel.dst, &incarnation, 9);
+    let owner_pad = keys.balance_mask(
+        &channel.mint,
+        &channel.dst,
+        &incarnation,
+        9,
+        &credit.commitment,
+    );
+
     let deposit_rest = journal::deposit_rest(13);
-    let transfer_rest = journal::transfer_rest(&credit.ct, &credit.enc, &nonce, &credit.anchor);
+    let transfer_rest = journal::transfer_rest(
+        &channel.version.to_le_bytes(),
+        &credit.ct,
+        &credit.enc,
+        &nonce,
+        &credit.anchor,
+    );
     let deposit_meta = journal::meta(
         journal::DEPOSIT_KIND,
         &channel.dst,
@@ -180,7 +200,7 @@ fn make_pedx_vectors() -> String {
         ("k_salt", &keys.k_salt),
         ("seed_X", &keys.receiver_seed(channel.version)),
         ("ek", &ek),
-        ("ek_hash", &rx.fingerprint()),
+        ("ek_hash", &ek_hash),
         ("r", opening.blinding.as_bytes()),
         ("C", &credit.commitment),
         ("eseed", &eseed),

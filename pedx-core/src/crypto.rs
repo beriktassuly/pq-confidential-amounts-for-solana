@@ -10,8 +10,10 @@ use x_wing::{
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 const ESEED: [u8; 12] = tag(b"pedx1/eseed");
+const ESEED_DIGEST: [u8; 19] = tag(b"pedx1/eseed-digest");
 const RHEDGE: [u8; 13] = tag(b"pedx1/rhedge");
 const R: [u8; 8] = tag(b"pedx1/r");
+const R_DIGEST: [u8; 15] = tag(b"pedx1/r-digest");
 const AE: [u8; 9] = tag(b"pedx1/ae");
 const ANCHOR_SALT: [u8; 18] = tag(b"pedx1/anchor-salt");
 const ANCHOR: [u8; 13] = tag(b"pedx1/anchor");
@@ -88,7 +90,12 @@ impl RootKeys {
 
     fn hedge(&self, payment: &Payment<'_>, rho: &[u8; 64], nonce: &[u8; 16]) -> Opening {
         let channel = payment.channel;
-        let digest = sha256(&[&channel.dst, &payment.amount.to_le_bytes(), nonce]);
+        let digest = sha256(&[
+            &R_DIGEST,
+            &channel.dst,
+            &payment.amount.to_le_bytes(),
+            nonce,
+        ]);
         let hedge = prf(
             &self.k_r,
             &R,
@@ -109,15 +116,19 @@ impl RootKeys {
     fn encapsulation_seed(
         &self,
         channel: &Channel,
+        ek_hash: &Bytes32,
         nonce: &[u8; 16],
         opening: &Opening,
     ) -> [u8; 64] {
         let digest = sha256(&[
+            &ESEED_DIGEST,
             &channel.mint,
             &channel.src,
             &channel.dst,
             &opening.amount.to_le_bytes(),
             opening.blinding.as_bytes(),
+            ek_hash,
+            &channel.version.to_le_bytes(),
         ]);
         prf(&self.k_es, &ESEED, &[nonce, &digest])
     }
@@ -130,9 +141,17 @@ impl RootKeys {
         nonce: [u8; 16],
         commitment: Bytes32,
     ) -> CreditEnvelope {
-        let eseed = Zeroizing::new(self.encapsulation_seed(channel, &nonce, opening));
+        let ek_hash = sha256(&[&ek.to_bytes().0]);
+        let eseed = Zeroizing::new(self.encapsulation_seed(channel, &ek_hash, &nonce, opening));
         let (ct, ss) = ek.encapsulate_deterministic(&(*eseed).into());
-        let key = Zeroizing::new(channel_key(&ss.0, channel, &commitment, &nonce));
+        let key = Zeroizing::new(channel_key(
+            &ss.0,
+            channel,
+            &ek_hash,
+            &ct.0,
+            &commitment,
+            &nonce,
+        ));
         let (pad, salt) = key
             .split_first_chunk::<40>()
             .expect("fixed channel key layout");
@@ -149,15 +168,16 @@ impl RootKeys {
         &self,
         mint: &Bytes32,
         account: &Bytes32,
+        incarnation: &[u8; 8],
         expected_seq: u64,
         opening: &Opening,
     ) -> Option<OwnerWrite> {
         let seq = expected_seq.checked_add(1)?;
         let commitment = opening.commitment().to_bytes();
-        let pad = self.balance_mask(mint, account, seq, &commitment);
+        let pad = self.balance_mask(mint, account, incarnation, seq, &commitment);
         Some(OwnerWrite {
             ae: xor(&opening.to_bytes(), &pad),
-            anchor: self.balance_anchor(mint, account, seq, opening),
+            anchor: self.balance_anchor(mint, account, incarnation, seq, opening),
             expected_seq: expected_seq.to_le_bytes(),
         })
     }
@@ -166,21 +186,28 @@ impl RootKeys {
         &self,
         mint: &Bytes32,
         account: &Bytes32,
+        incarnation: &[u8; 8],
         seq: u64,
         commitment: &Bytes32,
     ) -> [u8; 40] {
         prf(
             &self.k_ae,
             &AE,
-            &[mint, account, &seq.to_le_bytes(), commitment],
+            &[mint, account, incarnation, &seq.to_le_bytes(), commitment],
         )
     }
 
-    fn balance_salt(&self, mint: &Bytes32, account: &Bytes32, seq: u64) -> Bytes32 {
+    fn balance_salt(
+        &self,
+        mint: &Bytes32,
+        account: &Bytes32,
+        incarnation: &[u8; 8],
+        seq: u64,
+    ) -> Bytes32 {
         prf(
             &self.k_salt,
             &ANCHOR_SALT,
-            &[mint, account, &seq.to_le_bytes()],
+            &[mint, account, incarnation, &seq.to_le_bytes()],
         )
     }
 
@@ -188,14 +215,16 @@ impl RootKeys {
         &self,
         mint: &Bytes32,
         account: &Bytes32,
+        incarnation: &[u8; 8],
         seq: u64,
         opening: &Opening,
     ) -> Bytes32 {
-        let salt = self.balance_salt(mint, account, seq);
+        let salt = self.balance_salt(mint, account, incarnation, seq);
         sha256(&[
             &ANCHOR,
             mint,
             account,
+            incarnation,
             &seq.to_le_bytes(),
             &opening.amount.to_le_bytes(),
             opening.blinding.as_bytes(),
@@ -207,11 +236,12 @@ impl RootKeys {
         &self,
         mint: &Bytes32,
         account: &Bytes32,
+        incarnation: &[u8; 8],
         seq: u64,
         commitment: &Bytes32,
         ae: &[u8; 40],
     ) -> Option<Opening> {
-        let pad = self.balance_mask(mint, account, seq, commitment);
+        let pad = self.balance_mask(mint, account, incarnation, seq, commitment);
         open_masked(ae, &pad, commitment)
     }
 }
@@ -229,7 +259,7 @@ impl ReceiverKey {
 
     pub fn open_credit(&self, channel: &Channel, envelope: &CreditEnvelope) -> Option<Opening> {
         let ss = self.0.decapsulate(&Ciphertext::from(envelope.ct));
-        open_credit_with_secret(&ss.0, channel, envelope)
+        open_credit_with_secret(&ss.0, &self.fingerprint(), channel, envelope)
     }
 }
 
@@ -297,12 +327,15 @@ pub fn range_context_is_representable(commitments: &[PedersenCommitment]) -> boo
 
 fn open_credit_with_secret(
     ss: &Bytes32,
+    ek_hash: &Bytes32,
     channel: &Channel,
     envelope: &CreditEnvelope,
 ) -> Option<Opening> {
     let key = Zeroizing::new(channel_key(
         ss,
         channel,
+        ek_hash,
+        &envelope.ct,
         &envelope.commitment,
         &envelope.nonce,
     ));
@@ -338,6 +371,8 @@ fn credit_anchor(dst: &Bytes32, commitment: &Bytes32, opening: &Opening, salt: &
 fn channel_key(
     ss: &Bytes32,
     channel: &Channel,
+    ek_hash: &Bytes32,
+    ct: &[u8; 1120],
     commitment: &Bytes32,
     nonce: &[u8; 16],
 ) -> [u8; 72] {
@@ -351,6 +386,8 @@ fn channel_key(
             commitment,
             &channel.version.to_le_bytes(),
             nonce,
+            ek_hash,
+            &sha256(&[ct]),
         ],
     )
 }

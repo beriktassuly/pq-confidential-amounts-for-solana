@@ -2,6 +2,8 @@
 
 Compute-unit (CU) and size figures are enforced by tests: `bash scripts/check.sh cu` fails if any of them differs from [`pedx-tests/baselines`](pedx-tests/baselines). Timings, fuzz and mutation counts and network results are outputs of the runs described in each section. H0 is a comparison with the Agave source.
 
+**Versions.** The devnet and mainnet measurements (H3, H4 and the mainnet probes) and all files in [`data`](data) were made on release v0.1.0. Release v0.2.0 changed the formats ([SPEC.md](SPEC.md#versions)); these runs were not repeated.
+
 **Environment.** Rust 1.97.1; LiteSVM 0.18.2 with the Agave 4.3.2 runtime; `cargo-build-sbf` 4.4.0, platform tools v1.57, SBPF v3. Transactions are v1 ([SIMD-0385](https://github.com/solana-foundation/solana-improvement-documents/blob/main/proposals/0385-transaction-v1.md)), serialized with `wincode`, one Ed25519 signature. Native proofs are verified by the real ZK ElGamal Proof Program inside LiteSVM; clients build real openings and X-Wing ciphertexts.
 
 ## Summary
@@ -59,7 +61,7 @@ The native U128 proof is 1,001 B of data and 200,000 CU; the whole transfer cost
 | full withdrawal, identity remainder, no proof | 3,845 |
 | partial withdrawal with U64 | 115,448 (111,000 native) |
 
-Tests check the specific error code for each rejection: a full withdrawal with a non-zero opening and no proof, and a partial withdrawal without a proof (both `RangeProofUnavailable`); a zero withdrawal (`ZeroWithdraw`); a transfer with identity `C` (`IdentityCredit`). A client test forces `x = b`, `r = r_b` on the first attempt and checks that a fresh nonce yields an openable credit. The program-side rejection of an identity remainder in TransferPq (`IdentityRemainder`) has no test.
+Tests check the specific error code for each rejection: a full withdrawal with a non-zero opening and no proof, and a partial withdrawal without a proof (both `RangeProofUnavailable`); a zero withdrawal (`ZeroWithdraw`); a transfer with identity `C` (`IdentityCredit`). A client test forces `x = b`, `r = r_b` on the first attempt and checks that a fresh nonce yields an openable credit. The program-side rejection of an identity remainder in TransferPq (`IdentityRemainder`) is tested with a credit equal to the whole balance.
 
 ## H3 and H4: devnet
 
@@ -133,7 +135,7 @@ The probes fetch blocks and transactions by slot. They do not test `getSignature
 | marginal cost, excluded record with return | ≈1,600 CU | 2,554.1 CU |
 | sender transactions per receiver transaction | ≥ 25:1 | 26:1 with Seal, 27:1 with sealed ready |
 
-Capacity is measured with a different source account for every record, the worst case for transaction size. The test asserts a weaker source bound than the threshold above (at least 20 sources, and at least 25 with Seal); its cost bounds are the ones in the summary. The measured 27 and 26 are pinned by the baseline file.
+Capacity is measured with a different source account for every record, the worst case for transaction size. The test asserts the source bound of the summary, at least 26 sources with and without Seal, and the cost bounds of the summary. The measured 27 and 26 are pinned by the baseline file.
 
 Marginal cost is `(CU(27) − CU(1)) / 26`: accepts 2,886 → 25,872 CU, returns 3,893 → 70,299 CU. Two TransferPq with their U128 proofs need 4,652 B of instruction data, so each credit is one sender transaction.
 
@@ -208,7 +210,7 @@ A mask is the evaluation of a secret random polynomial of degree `d` over a prim
 - **ML-KEM:** `ml-kem` 0.3.4 (final FIPS 203) passes three NIST ACVP KeyGen and three Encapsulation vectors, each with Decapsulation of the same ciphertext.
 - **PedKEM regression:** `pedx-protocol.txt` fixes every derived value (PRK, subkeys, `seed_X`, `ek`, `r`, `C`, `ct`, `ss`, `K`, `enc`, anchors, metas, genesis, digests, aggregate, `ae`, salt, `A`).
 
-- **Independent implementation:** [`scripts/verify-spec.py`](scripts/verify-spec.py), written from SPEC.md alone in Python, reproduces all 32 values of `pedx-protocol.txt` and the three X-Wing KATs (36 checks).
+- **Independent implementation:** [`scripts/verify-spec.py`](scripts/verify-spec.py), written from SPEC.md alone in Python, reproduces all 32 values of `pedx-protocol.txt` and the three X-Wing KATs (36 checks). It computes the ciphertext with its own ML-KEM-768 encapsulation. The expected values of v0.2.0 were written by this script, not by the Rust code, so the Rust vector test is a check of one implementation against the other.
 
 Neither KEM crate has an independent audit. Sources of vendored vectors: [`pedx-core/vectors`](pedx-core/vectors/README.md).
 
@@ -239,7 +241,7 @@ Whole signed transaction, including the native proof or Seal where present. Data
 
 ## Test strength
 
-- **Exact failure causes.** Every negative test checks the instruction index and the specific `PedxError` code. For example, a chunk that does not fold to the cursor gives `ChunkDigest` (6016); an excluded Transfer whose source is missing or read-only gives `MissingReturnSource` (6018) or `ReturnSourceReadOnly` (6019). Codes 6000–6024 are checked for stability and uniqueness.
+- **Exact failure causes.** Every negative test checks the instruction index and the specific `PedxError` code. For example, a chunk that does not fold to the cursor gives `ChunkDigest` (6016); an excluded Transfer whose source is missing or read-only gives `MissingReturnSource` (6018) or `ReturnSourceReadOnly` (6019). Codes 6000–6028 are checked for stability and uniqueness.
 - **Mutation testing** (`cargo-mutants` 27.1.0, weekly):
 
   | Suite | Total | Caught | Unviable | Survived |
@@ -256,8 +258,7 @@ Whole signed transaction, including the native proof or Seal where present. Data
 
 **Not covered.**
 
-- Three rejections in TransferPq have no test: `IdentityRemainder` (6011), `InvalidTransferPoint` (6012) and `RecipientMismatch` (6013).
-- No test completes a transfer from an account to itself.
+- The branch of ProcessSealedChunk that returns an excluded Transfer into the processing account's own pending log has host tests only. Since v0.2.0 no record can reach it, because TransferPq rejects a transfer to the source account.
 - Mutation testing covers the wire parser, the error codes and the program functions that run without the SBF runtime. It does not mutate the hash log (`journal.rs`), the client cryptography (`crypto.rs`), `initialize`, or the inside of `transfer_pq` and `withdraw_pq`, which get whole-function mutants only.
 - Fuzzing covers the instruction parser, not the program.
 - The devnet client and its unit tests are a separate workspace that CI does not build.

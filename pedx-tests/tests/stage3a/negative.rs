@@ -12,7 +12,7 @@ use pedx_core::{
     Bytes32,
 };
 use solana_account::Account;
-use solana_instruction::error::InstructionError;
+use solana_instruction::{error::InstructionError, AccountMeta, Instruction};
 use solana_signer::Signer;
 use solana_transaction_error::TransactionError;
 
@@ -338,4 +338,169 @@ fn transfer_rejects_missing_or_unlinked_range_proof() {
         bytes_of(&[vm.state(&src), vm.state(&dst)]),
         bytes_of(&before)
     );
+}
+
+fn bare_transfer(src: &Wallet, dst: &Wallet, payload: &wire::Transfer) -> Instruction {
+    let mut ix = instruction(src, wire::TRANSFER, bytes_of(payload));
+    ix.accounts.insert(1, AccountMeta::new(dst.address, false));
+    ix.accounts.push(AccountMeta::new_readonly(
+        solana_sdk_ids::sysvar::instructions::id(),
+        false,
+    ));
+    ix
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn transfer_rejects_identity_remainder_and_invalid_point() {
+    let mut vm = Fixture::new();
+    let src = vm.wallet(20, 32);
+    let dst = vm.wallet(21, 0);
+    fund(&mut vm, &src, 32);
+    let state = vm.state(&src).state;
+    let before = [vm.state(&src), vm.state(&dst)];
+    let owner = OwnerWrite {
+        expected_seq: state.anchor_seq,
+        ..OwnerWrite::zeroed()
+    };
+    for (commitment, reason) in [
+        // The whole balance as the credit leaves the identity as remainder.
+        (state.available, PedxError::IdentityRemainder),
+        // 32 bytes of 0xff are not a canonical Ristretto encoding.
+        ([0xff; 32], PedxError::InvalidTransferPoint),
+    ] {
+        let payload = wire::Transfer {
+            commitment,
+            owner,
+            ..wire::Transfer::zeroed()
+        };
+        assert_eq!(
+            vm.run(&src.signer, &[bare_transfer(&src, &dst, &payload)])
+                .unwrap_err(),
+            error(0, reason)
+        );
+    }
+    assert_eq!(
+        bytes_of(&[vm.state(&src), vm.state(&dst)]),
+        bytes_of(&before)
+    );
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn transfer_rejects_mismatched_recipient() {
+    let mut vm = Fixture::new();
+    let src = vm.wallet(20, 32);
+    let dst = vm.wallet(21, 0);
+    let opening = fund(&mut vm, &src, 32);
+
+    // A key version other than the receiver's.
+    let mut plan = vm.transfer(&src, &dst, &opening, 4);
+    bytemuck::from_bytes_mut::<wire::Transfer>(&mut plan.instructions[1].data[1..]).ek_version =
+        2u32.to_le_bytes();
+    let before = [vm.state(&src), vm.state(&dst)];
+    assert_eq!(
+        vm.run(&src.signer, &plan.instructions).unwrap_err(),
+        error(1, PedxError::RecipientMismatch)
+    );
+    assert_eq!(
+        bytes_of(&[vm.state(&src), vm.state(&dst)]),
+        bytes_of(&before)
+    );
+
+    // A receiver that belongs to another mint.
+    let plan = vm.transfer(&src, &dst, &opening, 4);
+    let mut foreign = vm.state(&dst);
+    foreign.mint = [12; 32];
+    vm.store(dst.address, &foreign);
+    let before = [vm.state(&src), vm.state(&dst)];
+    assert_eq!(
+        vm.run(&src.signer, &plan.instructions).unwrap_err(),
+        error(1, PedxError::RecipientMismatch)
+    );
+    assert_eq!(
+        bytes_of(&[vm.state(&src), vm.state(&dst)]),
+        bytes_of(&before)
+    );
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn transfer_requires_the_source_incarnation() {
+    let mut vm = Fixture::new();
+    let src = vm.wallet(20, 32);
+    let dst = vm.wallet(21, 0);
+    let opening = fund(&mut vm, &src, 32);
+    let mut plan = vm.transfer(&src, &dst, &opening, 4);
+    bytemuck::from_bytes_mut::<wire::Transfer>(&mut plan.instructions[1].data[1..]).src_inc[0] ^= 1;
+    let before = [vm.state(&src), vm.state(&dst)];
+    assert_eq!(
+        vm.run(&src.signer, &plan.instructions).unwrap_err(),
+        error(1, PedxError::SourceIncarnation)
+    );
+    assert_eq!(
+        bytes_of(&[vm.state(&src), vm.state(&dst)]),
+        bytes_of(&before)
+    );
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn transfer_to_the_source_account_is_rejected() {
+    let mut vm = Fixture::new();
+    let wallet = vm.wallet(20, 32);
+    let opening = fund(&mut vm, &wallet, 32);
+    // Valid in every other respect: opening, range proof, owner record.
+    let plan = vm.transfer(&wallet, &wallet, &opening, 4);
+    let before = vm.state(&wallet);
+    assert_eq!(
+        vm.run(&wallet.signer, &plan.instructions).unwrap_err(),
+        error(1, PedxError::SelfTransfer)
+    );
+    assert_eq!(bytes_of(&vm.state(&wallet)), bytes_of(&before));
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn init_requires_max_pending_in_range() {
+    let mut vm = Fixture::new();
+    for (id, max_pending, accepted) in [
+        (20, 0, false),
+        (21, 1, true),
+        (22, wire::MAX_PENDING_LIMIT, true),
+        (23, wire::MAX_PENDING_LIMIT + 1, false),
+    ] {
+        let (wallet, mut init) = vm.uninitialized_wallet(id, 0);
+        bytemuck::from_bytes_mut::<Init>(&mut init.data[1..]).max_pending =
+            max_pending.to_le_bytes();
+        let before = vm.state(&wallet);
+        let result = vm.run(&wallet.signer, &[init]);
+        if accepted {
+            result.unwrap();
+            assert_eq!(
+                vm.state(&wallet).state.max_pending,
+                max_pending.to_le_bytes()
+            );
+        } else {
+            assert_eq!(result.unwrap_err(), error(0, PedxError::MaxPendingRange));
+            assert_eq!(bytes_of(&vm.state(&wallet)), bytes_of(&before));
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn zero_deposit_is_rejected() {
+    let mut vm = Fixture::new();
+    let wallet = vm.wallet(20, 10);
+    let before = vm.state(&wallet);
+    assert_eq!(
+        vm.run(
+            &wallet.signer,
+            &[instruction(&wallet, wire::DEPOSIT, &0u64.to_le_bytes())]
+        )
+        .unwrap_err(),
+        error(0, PedxError::ZeroDeposit)
+    );
+    assert_eq!(bytes_of(&vm.state(&wallet)), bytes_of(&before));
 }

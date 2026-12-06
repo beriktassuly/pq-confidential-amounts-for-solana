@@ -83,7 +83,7 @@ fn fixed_instructions_decode_only_their_documented_shapes() {
     for (opcode, payload_len) in [
         (0, 44),
         (1, 8),
-        (2, 1324),
+        (2, 1332),
         (3, 120),
         (4, 0),
         (6, 88),
@@ -140,6 +140,10 @@ fn diagnostic_numbers_are_stable_and_distinct() {
         (PedxError::SealedAggregate, 6022),
         (PedxError::ProofProbeMismatch, 6023),
         (PedxError::PublicFunds, 6024),
+        (PedxError::SourceIncarnation, 6025),
+        (PedxError::SelfTransfer, 6026),
+        (PedxError::MaxPendingRange, 6027),
+        (PedxError::ZeroDeposit, 6028),
     ] {
         assert_eq!(error.code(), code, "{error:?}");
     }

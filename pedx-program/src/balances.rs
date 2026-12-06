@@ -156,6 +156,9 @@ fn write_initial_state(
     init: &wire::Init,
     slot: &[u8; 8],
 ) -> Result<(), ProgramError> {
+    if !(1..=wire::MAX_PENDING_LIMIT).contains(&u64::from_le_bytes(init.max_pending)) {
+        return Err(reject(PedxError::MaxPendingRange));
+    }
     let digest = sha256(&[key, slot]);
     let incarnation = *digest
         .first_chunk()
@@ -177,6 +180,9 @@ fn write_initial_state(
     Ok(())
 }
 fn deposit(account: &mut MockAccount, key: &Bytes32, amount: u64) -> Result<(), ProgramError> {
+    if amount == 0 {
+        return Err(reject(PedxError::ZeroDeposit));
+    }
     let public = u64::from_le_bytes(account.public_balance)
         .checked_sub(amount)
         .ok_or(reject(PedxError::PublicFunds))?;
