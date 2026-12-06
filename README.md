@@ -164,7 +164,7 @@ bash scripts/mutations.sh setup
 bash scripts/mutations.sh wire && bash scripts/mutations.sh program && bash scripts/mutations.sh owner
 ```
 
-The WASM benchmark commands are in [`xwing-wasm.yml`](.github/workflows/xwing-wasm.yml); they need Node.js 24. H3 cannot be recomputed without the receiver's secret key, which is not published. The devnet deployment steps are in [devnet/PROTOCOL.md](devnet/PROTOCOL.md).
+The WASM benchmark commands are in [`xwing-wasm.yml`](.github/workflows/xwing-wasm.yml); they need Node.js 24. H3 can be recomputed with the published devnet receiver key: see [data/README.md](data/README.md#recompute-h3). The devnet deployment steps are in [devnet/PROTOCOL.md](devnet/PROTOCOL.md).
 
 ## Documents
 

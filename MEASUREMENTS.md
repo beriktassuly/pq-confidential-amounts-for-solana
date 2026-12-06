@@ -127,7 +127,7 @@ The probes fetch blocks and transactions by slot. They do not test `getSignature
 - Devnet is not mainnet. Every TransferPq in these runs used the ZK ElGamal Proof Program on devnet. On mainnet-beta the program was disabled on 19 June 2025 and re-enabled in June 2026.
 - Scheduled GitHub runs never fired, so the series was sent in manual bursts and H4 samples cluster around burst times.
 - The public devnet RPC blocks an IP for about 60 s after three quick sends; public H4 therefore rests on 31 observed samples.
-- Recomputing H3 needs the receiver's secret key, which is not published. The recovery outputs are in [`data`](data), and every transaction is public on devnet.
+- The receiver's root key is published, so anyone can recompute H3 ([instructions](data/README.md#recompute-h3)), but only for as long as devnet keeps the receiver's history and the receiver does not apply its pending credits. The recovery outputs are in [`data`](data).
 
 ## H5: chunk capacity and cost
 
