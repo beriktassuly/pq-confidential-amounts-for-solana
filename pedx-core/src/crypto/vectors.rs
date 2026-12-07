@@ -198,6 +198,7 @@ fn make_pedx_vectors() -> String {
         ("k_r", &keys.k_r),
         ("k_ae", &keys.k_ae),
         ("k_salt", &keys.k_salt),
+        ("k_pr", &keys.k_pr),
         ("seed_X", &keys.receiver_seed(channel.version)),
         ("ek", &ek),
         ("ek_hash", &ek_hash),

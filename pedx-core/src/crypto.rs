@@ -18,6 +18,7 @@ const AE: [u8; 9] = tag(b"pedx1/ae");
 const ANCHOR_SALT: [u8; 18] = tag(b"pedx1/anchor-salt");
 const ANCHOR: [u8; 13] = tag(b"pedx1/anchor");
 const CREDIT_ANCHOR: [u8; 20] = tag(b"pedx1/credit-anchor");
+const PROVER: [u8; 13] = tag(b"pedx1/prover");
 const XWING: [u8; 12] = tag(b"pedx1/xwing");
 
 type Kdf = Hkdf<Sha512>;
@@ -30,6 +31,7 @@ pub struct RootKeys {
     k_r: [u8; 64],
     k_ae: [u8; 64],
     k_salt: [u8; 64],
+    k_pr: [u8; 64],
 }
 
 impl RootKeys {
@@ -41,6 +43,7 @@ impl RootKeys {
             k_r: expand(&kdf, &[&RHEDGE]),
             k_ae: expand(&kdf, &[&AE]),
             k_salt: expand(&kdf, &[&ANCHOR_SALT]),
+            k_pr: expand(&kdf, &[&PROVER]),
         }
     }
 
