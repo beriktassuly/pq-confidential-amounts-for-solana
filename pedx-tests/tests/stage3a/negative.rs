@@ -565,3 +565,22 @@ fn apply_rejects_a_stale_balance_after_a_replacement_withdrawal() {
     vm.apply(&wallet, &actual);
     vm.assert_opening(&wallet, &actual);
 }
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn full_withdrawal_with_proof_rejects_wrong_available() {
+    let mut vm = Fixture::new();
+    let wallet = vm.wallet(20, 100);
+    fund(&mut vm, &wallet, 100);
+    let before = vm.state(&wallet);
+    assert_eq!(
+        before.state.available,
+        points::public_commitment(100).unwrap()
+    );
+    let instructions = withdrawal_with_proof(&vm, &wallet, 100, &public_opening(10));
+    assert_eq!(
+        vm.run(&wallet.signer, &instructions).unwrap_err(),
+        error(1, PedxError::AvailableMismatch),
+    );
+    assert_eq!(bytes_of(&vm.state(&wallet)), bytes_of(&before));
+}
