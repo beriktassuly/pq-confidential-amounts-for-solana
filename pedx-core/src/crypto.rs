@@ -400,7 +400,7 @@ fn channel_key(
     )
 }
 
-fn prf<const N: usize>(key: &[u8; 64], domain: &[u8], data: &[&[u8]]) -> [u8; N] {
+pub(crate) fn prf<const N: usize>(key: &[u8; 64], domain: &[u8], data: &[&[u8]]) -> [u8; N] {
     let kdf = Kdf::from_prk(key).expect("SHA-512 PRK has 64 bytes");
     let info: Vec<&[u8]> = std::iter::once(domain)
         .chain(data.iter().copied())
