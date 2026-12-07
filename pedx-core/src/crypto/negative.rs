@@ -52,6 +52,35 @@ fn repeated_rho_does_not_cancel_blindings() {
 }
 
 #[test]
+fn complementary_rho_does_not_cancel_blindings() {
+    let keys = RootKeys::derive(&[3; 64]);
+    let channel = channel();
+    let ek = keys.receiver_key(channel.version).public_key();
+    let available = opening(100, 17).commitment();
+    let payment = Payment {
+        channel: &channel,
+        receiver_key: &ek,
+        available: &available,
+        amount: 13,
+        out_counter: 5,
+    };
+    let rho = [0x51; 64];
+    let complement = rho.map(|byte| !byte);
+    let nonce = [0x91; 16];
+    assert_ne!(
+        keys.blinding_mask(&payment, &rho, &nonce),
+        keys.blinding_mask(&payment, &complement, &nonce),
+    );
+    let first = keys.hedge(&payment, &rho, &nonce);
+    let second = keys.hedge(&payment, &complement, &nonce);
+    // For this fixed amount, check the equivalent relation on the two opening scalars.
+    assert_ne!(
+        first.blinding.get_scalar() + second.blinding.get_scalar(),
+        Scalar::from_bytes_mod_order_wide(&[0xff; 64]),
+    );
+}
+
+#[test]
 fn blinding_mask_depends_on_rho() {
     let keys = RootKeys::derive(&[3; 64]);
     let channel = channel();
