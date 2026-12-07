@@ -8,7 +8,10 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{Opening, RootKeys};
 
-use scalars::{prover_digest, ScalarSource};
+pub(crate) use scalars::prover_digest;
+#[cfg(test)]
+pub(crate) use scalars::prover_scalar;
+use scalars::ScalarSource;
 
 mod generators;
 mod inner_product;
@@ -137,3 +140,6 @@ pub(crate) fn proof_context(
     }
     Ok(context)
 }
+
+#[cfg(test)]
+mod tests;

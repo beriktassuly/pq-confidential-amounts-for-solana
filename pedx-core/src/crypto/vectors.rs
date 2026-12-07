@@ -192,13 +192,29 @@ fn make_pedx_vectors() -> String {
         .append(Domain::Parked, credit.commitment, return_meta)
         .unwrap();
 
+    let prover_opening = Opening {
+        amount: 42,
+        blinding: PedersenOpening::new(Scalar::from(7u64)),
+    };
+    let prover_entries = [(&prover_opening, 64)];
+    let rho_pr = Zeroizing::new([0x63; 64]);
+    let (context, proof, count): (_, solana_zk_sdk_pod::range_proof::PodRangeProofU64, _) = keys
+        .prove_range_with_entropy(&prover_entries, 64, &rho_pr)
+        .unwrap();
+    assert_eq!(count, 132);
+    let prover_digest = crate::prover::prover_digest(bytemuck::cast_ref(&context), &prover_entries);
+    let prover_scalar =
+        |i| crate::prover::prover_scalar(keys.prover_key(), &prover_digest, &rho_pr, i);
+    let scalars = [prover_scalar(0), prover_scalar(1), prover_scalar(131)];
+    let proof_hash = sha256(&[bytemuck::bytes_of(&proof)]);
+
     let values: &[(&str, &[u8])] = &[
         ("prk", &keys.prk),
         ("k_es", &keys.k_es),
         ("k_r", &keys.k_r),
         ("k_ae", &keys.k_ae),
         ("k_salt", &keys.k_salt),
-        ("k_pr", &keys.k_pr),
+        ("k_pr", keys.prover_key()),
         ("seed_X", &keys.receiver_seed(channel.version)),
         ("ek", &ek),
         ("ek_hash", &ek_hash),
@@ -226,6 +242,11 @@ fn make_pedx_vectors() -> String {
         ("ae", &owner.ae),
         ("salt", &salt),
         ("A", &owner.anchor),
+        ("d_pr", &*prover_digest),
+        ("s_0", scalars[0].as_bytes()),
+        ("s_1", scalars[1].as_bytes()),
+        ("s_131", scalars[2].as_bytes()),
+        ("proof_u64_sha256", &proof_hash),
     ];
     let mut result = String::new();
     for (name, value) in values {

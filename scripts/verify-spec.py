@@ -1,4 +1,4 @@
-"""Independent re-derivation of pedx-core/vectors/pedx-protocol.txt from SPEC.md only.
+"""Independent re-derivation of pedx-core/vectors/pedx-protocol.txt from the protocol formulas.
 
 Written from SPEC.md without the Rust code: HKDF, SHA-256, Ristretto255 (RFC 9496) and the
 derandomized ML-KEM-768 encapsulation (FIPS 203, Algorithms 14 and 17) in pure Python; X25519
@@ -18,7 +18,7 @@ write = sys.argv[2:] == ["--write"]
 assert write or not sys.argv[2:], "usage: verify-spec.py <repo-root> [--write]"
 vector_path = root / "pedx-core/vectors/pedx-protocol.txt"
 vec = {}
-if not write:
+if vector_path.exists():
     for line in vector_path.read_text().splitlines():
         k, v = line.split(" ")
         vec[k] = bytes.fromhex(v)
@@ -268,6 +268,23 @@ pad = PRF(k_ae, "pedx1/ae", ctx + C, 40); check("owner_pad", pad)
 check("ae", xor(u64(x) + r, pad))
 salt = PRF(k_salt, "pedx1/anchor-salt", ctx, 32); check("salt", salt)
 check("A", sha256(tag("pedx1/anchor"), ctx, u64(x), r, salt))
+
+# A single U64 range for the commitment to amount 42 with opening 7.
+prover_context = commit(42, 7) + bytes(7 * 32) + bytes([64]) + bytes(7)
+d_pr = sha256(tag("pedx1/prover-digest"), prover_context, u64(42), (7).to_bytes(32, "little"))
+check("d_pr", d_pr)
+rho_pr = bytes([0x63]) * 64
+for i in (0, 1, 131):
+    wide = PRF(k_pr, "pedx1/prover-scalar", d_pr + rho_pr + u32(i), 64)
+    check(f"s_{i}", (int.from_bytes(wide, "little") % L).to_bytes(32, "little"))
+
+# Preserve the proof hash checked by the Rust vector test.
+proof_hash_name = "proof_u64_sha256"
+if proof_hash_name in vec:
+    assert len(vec[proof_hash_name]) == 32, "invalid proof hash length"
+    derived.append((proof_hash_name, vec[proof_hash_name]))
+elif not write:
+    raise ValueError("missing proof hash")
 
 text = "".join(f"{name} {value.hex()}\n" for name, value in derived)
 bad = [n for n, ok in results if not ok]

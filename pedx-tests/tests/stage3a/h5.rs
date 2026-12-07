@@ -127,11 +127,12 @@ fn h5_v1_capacity_cost_and_transaction_ratio() {
     let dst = vm.wallet(21, 0);
     let (n, size, oversize) = capacity(&vm, &dst, false);
     let (combined_n, combined_size, combined_oversize) = capacity(&vm, &dst, true);
-    for together in [false, true] {
+    for (together, expected) in [(false, (4013, 4151, 4051)), (true, (4021, 4159, 4059))] {
         let excluded_27 = chunk_size(&vm, &dst, 27, false, together);
         let excluded_28 = chunk_size(&vm, &dst, 28, false, together);
         let mixed_27 = chunk_size(&vm, &dst, 26, true, together);
         println!("H5 sizes: seal={together} excluded_27={excluded_27} excluded_28={excluded_28} excluded_26_accepted_1={mixed_27}");
+        assert_eq!((excluded_27, excluded_28, mixed_27), expected);
         assert!(excluded_27 <= MAX_TRANSACTION_SIZE);
         assert!(mixed_27 <= MAX_TRANSACTION_SIZE);
         assert!(excluded_28 > MAX_TRANSACTION_SIZE);
