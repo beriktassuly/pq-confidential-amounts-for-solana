@@ -88,7 +88,7 @@ impl RootKeys {
         }
     }
 
-    fn hedge(&self, payment: &Payment<'_>, rho: &[u8; 64], nonce: &[u8; 16]) -> Opening {
+    fn blinding_mask(&self, payment: &Payment<'_>, rho: &[u8; 64], nonce: &[u8; 16]) -> [u8; 64] {
         let channel = payment.channel;
         let digest = sha256(&[
             &R_DIGEST,
@@ -96,7 +96,7 @@ impl RootKeys {
             &payment.amount.to_le_bytes(),
             nonce,
         ]);
-        let hedge = prf(
+        prf(
             &self.k_r,
             &R,
             &[
@@ -104,8 +104,13 @@ impl RootKeys {
                 &channel.src,
                 &payment.out_counter.to_le_bytes(),
                 &digest,
+                rho,
             ],
-        );
+        )
+    }
+
+    fn hedge(&self, payment: &Payment<'_>, rho: &[u8; 64], nonce: &[u8; 16]) -> Opening {
+        let hedge = Zeroizing::new(self.blinding_mask(payment, rho, nonce));
         let wide = Zeroizing::new(xor(rho, &hedge));
         Opening {
             amount: payment.amount,

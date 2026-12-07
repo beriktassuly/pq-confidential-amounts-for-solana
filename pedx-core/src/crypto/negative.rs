@@ -52,6 +52,26 @@ fn repeated_rho_does_not_cancel_blindings() {
 }
 
 #[test]
+fn blinding_mask_depends_on_rho() {
+    let keys = RootKeys::derive(&[3; 64]);
+    let channel = channel();
+    let ek = keys.receiver_key(channel.version).public_key();
+    let available = opening(100, 17).commitment();
+    let payment = Payment {
+        channel: &channel,
+        receiver_key: &ek,
+        available: &available,
+        amount: 13,
+        out_counter: 5,
+    };
+    let nonce = [0x91; 16];
+    assert_ne!(
+        keys.blinding_mask(&payment, &[0x51; 64], &nonce),
+        keys.blinding_mask(&payment, &[0x52; 64], &nonce),
+    );
+}
+
+#[test]
 fn repeated_nonce_does_not_reuse_kem_ciphertext() {
     let keys = RootKeys::derive(&[4; 64]);
     let channel = channel();

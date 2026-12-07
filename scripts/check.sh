@@ -73,6 +73,8 @@ case "${1:-}" in
             --lib crypto::quantum -- --nocapture
         ;;
     negative)
+        cargo_pinned test --locked -p pedx-core --lib \
+            crypto::negative::blinding_mask_depends_on_rho -- --exact
         regression_log=$(mktemp)
         trap 'rm -f -- "$regression_log"' EXIT
         expect_regression vuln-reused-r repeated_rho_does_not_cancel_blindings \

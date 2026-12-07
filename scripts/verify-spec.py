@@ -235,7 +235,7 @@ _, _, pk_m, pk_x = xwing_keys(seed_X); ek = pk_m + pk_x; check("ek", ek)
 ek_hash = sha256(ek); check("ek_hash", ek_hash)
 
 r_digest = sha256(tag("pedx1/r-digest"), dst, u64(x), nonce)
-r_int = int.from_bytes(xor(rho, PRF(k_r, "pedx1/r", mint + src + u64(out_counter) + r_digest, 64)), "little") % L
+r_int = int.from_bytes(xor(rho, PRF(k_r, "pedx1/r", mint + src + u64(out_counter) + r_digest + rho, 64)), "little") % L
 r = r_int.to_bytes(32, "little"); check("r", r)
 C = commit(x, r_int); check("C", C)
 eseed_digest = sha256(tag("pedx1/eseed-digest"), mint, src, dst, u64(x), r, ek_hash, u32(version))
