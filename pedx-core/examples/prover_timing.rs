@@ -26,6 +26,16 @@ fn median_us(values: &mut [Duration]) -> f64 {
     let i = values.len() / 2;
     (values[i - 1] + values[i]).as_secs_f64() * 500_000.0
 }
+fn median_pair_ratio(client: &[Duration], sdk: &[Duration]) -> f64 {
+    let mut ratios: Vec<_> = client
+        .iter()
+        .zip(sdk)
+        .map(|(client, sdk)| client.as_secs_f64() / sdk.as_secs_f64())
+        .collect();
+    ratios.sort_unstable_by(f64::total_cmp);
+    let i = ratios.len() / 2;
+    (ratios[i - 1] + ratios[i]) / 2.0
+}
 fn compare<A, B>(label: &str, mut client: impl FnMut() -> A, mut sdk: impl FnMut() -> B) {
     for _ in 0..WARMUP_RUNS {
         sample(&mut client);
@@ -42,11 +52,14 @@ fn compare<A, B>(label: &str, mut client: impl FnMut() -> A, mut sdk: impl FnMut
             client_samples[i] = sample(&mut client);
         }
     }
+    let pair_ratio = median_pair_ratio(&client_samples, &sdk_samples);
     println!(
-        "{label}: PedKEM {:.3} us, SDK {:.3} us ({} runs each)",
+        "{label}: PedKEM {:.3} us, SDK {:.3} us ({} runs each), median paired PedKEM/SDK {:.4}x ({:+.2}%)",
         median_us(&mut client_samples),
         median_us(&mut sdk_samples),
-        client_samples.len()
+        client_samples.len(),
+        pair_ratio,
+        (pair_ratio - 1.0) * 100.0
     );
 }
 fn main() {
