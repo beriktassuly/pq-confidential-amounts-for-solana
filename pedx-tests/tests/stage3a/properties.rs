@@ -13,7 +13,6 @@ use proptest::{prelude::*, test_runner::FileFailurePersistence};
 use solana_instruction::Instruction;
 use solana_signer::Signer;
 use solana_zk_elgamal_proof_interface::instruction::ProofInstruction;
-use solana_zk_sdk::zk_elgamal_proof_program::build_batched_range_proof_u64_data;
 
 const USERS: usize = 3;
 const INITIAL: u64 = 250;
@@ -245,13 +244,7 @@ fn withdraw(vm: &Fixture, wallet: &Wallet, after: &Opening, amount: u64) -> Vec<
             solana_sdk_ids::sysvar::instructions::id(),
             false,
         ));
-    let proof = build_batched_range_proof_u64_data(
-        vec![&commitment],
-        vec![after.amount],
-        vec![64],
-        vec![&after.blinding],
-    )
-    .unwrap();
+    let proof = wallet.keys.prove_range_u64(&[(after, 64)]).unwrap();
     vec![
         ProofInstruction::VerifyBatchedRangeProofU64.encode_verify_proof(None, &proof),
         ix,

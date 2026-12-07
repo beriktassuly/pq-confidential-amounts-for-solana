@@ -10,7 +10,6 @@ use solana_message::v1::MAX_TRANSACTION_SIZE as V1_LIMIT;
 use solana_signer::Signer;
 use solana_transaction_error::TransactionError;
 use solana_zk_elgamal_proof_interface::instruction::ProofInstruction;
-use solana_zk_sdk::zk_elgamal_proof_program::build_batched_range_proof_u64_data;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Stats {
@@ -122,13 +121,7 @@ fn instruction_cu_and_v1_size() {
     let apply_stats = stats;
 
     let remaining = public_opening(183);
-    let proof = build_batched_range_proof_u64_data(
-        vec![&remaining.commitment()],
-        vec![remaining.amount],
-        vec![64],
-        vec![&remaining.blinding],
-    )
-    .unwrap();
+    let proof = wallet.keys.prove_range_u64(&[(&remaining, 64)]).unwrap();
     let verify = ProofInstruction::VerifyBatchedRangeProofU64.encode_verify_proof(None, &proof);
     let withdraw = Withdraw {
         amount: 17u64.to_le_bytes(),

@@ -18,7 +18,6 @@ use solana_instruction::{error::InstructionError, AccountMeta, Instruction};
 use solana_signer::Signer;
 use solana_transaction_error::TransactionError;
 use solana_zk_elgamal_proof_interface::instruction::ProofInstruction;
-use solana_zk_sdk::zk_elgamal_proof_program::build_batched_range_proof_u64_data;
 
 pub(super) fn error(index: u8, reason: PedxError) -> TransactionError {
     TransactionError::InstructionError(index, InstructionError::Custom(reason.code()))
@@ -501,13 +500,7 @@ fn withdrawal_with_proof(
     remaining: &Opening,
 ) -> [Instruction; 2] {
     let commitment = remaining.commitment();
-    let proof = build_batched_range_proof_u64_data(
-        vec![&commitment],
-        vec![remaining.amount],
-        vec![64],
-        vec![&remaining.blinding],
-    )
-    .unwrap();
+    let proof = wallet.keys.prove_range_u64(&[(remaining, 64)]).unwrap();
     let data = Withdraw {
         amount: amount.to_le_bytes(),
         exp_available: commitment.to_bytes(),
