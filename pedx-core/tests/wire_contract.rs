@@ -170,6 +170,7 @@ fn diagnostic_numbers_are_stable_and_distinct() {
         (PedxError::SelfTransfer, 6026),
         (PedxError::MaxPendingRange, 6027),
         (PedxError::ZeroDeposit, 6028),
+        (PedxError::AvailableMismatch, 6029),
     ] {
         assert_eq!(error.code(), code, "{error:?}");
     }
