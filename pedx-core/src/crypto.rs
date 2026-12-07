@@ -47,6 +47,10 @@ impl RootKeys {
         }
     }
 
+    pub(crate) fn prover_key(&self) -> &[u8; 64] {
+        &self.k_pr
+    }
+
     fn receiver_seed(&self, version: u32) -> Bytes32 {
         prf(&self.prk, &XWING, &[&version.to_le_bytes()])
     }

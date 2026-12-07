@@ -28,9 +28,11 @@ getrandom = { version = "=0.4.3", features = ["wasm_js"] }
 hex = "=0.4.3"
 hkdf = "=0.12.4"
 litesvm = "=0.18.2"
+merlin = { version = "=3.0.0", default-features = false }
 ml-kem = { version = "=0.3.4", default-features = false, features = ["hazmat"] }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 sha2 = "=0.10.9"
+sha3 = "=0.10.9"
 shake = "=0.1.0"
 solana-account = "=4.7.0"
 solana-account-info = "=3.1.1"
@@ -54,6 +56,7 @@ solana-zk-sdk = "=7.0.1"
 solana-zk-sdk-pod = "=0.1.2"
 spl-token-confidential-transfer-proof-extraction = "=0.6.1"
 subtle = "=2.6.1"
+thiserror = "=2.0.21"
 wincode = "=0.6.3"
 x-wing = { version = "=0.1.1", default-features = false, features = ["hazmat", "zeroize"] }
 x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets"] }

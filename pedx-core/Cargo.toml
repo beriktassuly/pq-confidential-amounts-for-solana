@@ -12,11 +12,16 @@ bytemuck.workspace = true
 curve25519-dalek = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }
 hkdf = { workspace = true, optional = true }
+merlin = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
+sha3 = { workspace = true, optional = true }
 solana-curve25519.workspace = true
 solana-sha256-hasher.workspace = true
+solana-zk-elgamal-proof-interface = { workspace = true, optional = true }
+solana-zk-sdk-pod = { workspace = true, optional = true }
 solana-zk-sdk = { workspace = true, optional = true }
 subtle = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
 x-wing = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 
@@ -37,9 +42,14 @@ client = [
     "dep:curve25519-dalek",
     "dep:getrandom",
     "dep:hkdf",
+    "dep:merlin",
     "dep:sha2",
+    "dep:sha3",
+    "dep:solana-zk-elgamal-proof-interface",
     "dep:solana-zk-sdk",
+    "dep:solana-zk-sdk-pod",
     "dep:subtle",
+    "dep:thiserror",
     "dep:x-wing",
     "dep:zeroize",
 ]
