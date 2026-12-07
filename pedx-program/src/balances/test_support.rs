@@ -158,6 +158,15 @@ pub(super) enum Pick {
 
 /// ProcessSealedChunk instruction data in the SPEC wire format.
 pub(super) fn chunk_data(prefix: &Bytes32, picks: &[Pick], owner: &OwnerWrite) -> Vec<u8> {
+    chunk_data_with_available(prefix, picks, owner, points::IDENTITY)
+}
+
+pub(super) fn chunk_data_with_available(
+    prefix: &Bytes32,
+    picks: &[Pick],
+    owner: &OwnerWrite,
+    exp_available: Bytes32,
+) -> Vec<u8> {
     let mut data = vec![wire::PROCESS];
     data.extend_from_slice(prefix);
     data.push(u8::try_from(picks.len()).unwrap());
@@ -174,6 +183,7 @@ pub(super) fn chunk_data(prefix: &Bytes32, picks: &[Pick], owner: &OwnerWrite) -
             Pick::Exclude(record) => data.extend_from_slice(bytes_of(&record.excluded())),
         }
     }
+    data.extend_from_slice(&exp_available);
     data.extend_from_slice(bytes_of(owner));
     data
 }
@@ -326,6 +336,8 @@ pub(super) fn apply_data(account: &MockAccount, owner: OwnerWrite) -> Vec<u8> {
     let apply = wire::Apply {
         count: account.state.pending.log.count,
         digest: account.state.pending.log.digest,
+        exp_available: points::add(account.state.available, account.state.pending.log.aggregate)
+            .unwrap(),
         owner,
     };
     let mut data = vec![wire::APPLY];
@@ -336,6 +348,7 @@ pub(super) fn apply_data(account: &MockAccount, owner: OwnerWrite) -> Vec<u8> {
 pub(super) fn withdraw_data(amount: u64, owner: OwnerWrite) -> Vec<u8> {
     let withdraw = wire::Withdraw {
         amount: amount.to_le_bytes(),
+        exp_available: points::IDENTITY,
         owner,
     };
     let mut data = vec![wire::WITHDRAW];

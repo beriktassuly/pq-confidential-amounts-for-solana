@@ -421,6 +421,7 @@ pub fn install(program: Address, output: &Path, deploy_signature: String) -> Res
     let apply = Apply {
         count: state.pending.log.count,
         digest: state.pending.log.digest,
+        exp_available: opening.commitment().to_bytes(),
         owner: sender_keys
             .owner_write(
                 mint_address.as_array(),

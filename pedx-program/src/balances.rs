@@ -245,6 +245,9 @@ fn apply_pending(
     let new_seq = next_owner_seq(state, &apply.owner)?;
     let available = points::add(state.available, state.pending.log.aggregate)
         .ok_or(ProgramError::InvalidAccountData)?;
+    if available != apply.exp_available {
+        return Err(reject(PedxError::AvailableMismatch));
+    }
     reset_pending(state, key)?;
     save_available(state, available, &apply.owner, new_seq);
     Ok(())

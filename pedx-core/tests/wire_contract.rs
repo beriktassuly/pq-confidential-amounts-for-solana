@@ -16,6 +16,7 @@ fn chunk(choices: &[bool]) -> Vec<u8> {
         let byte = u8::try_from(i + 1).unwrap();
         packet.extend(vec![byte; if excluded { 105 } else { 64 }]);
     }
+    packet.extend([81; 32]);
     packet.extend([90; 80]);
     packet
 }
@@ -27,6 +28,7 @@ fn check_chunk(choices: &[bool]) {
     };
     assert_eq!(usize::from(decoded.count()), choices.len());
     assert_eq!(decoded.prefix, &[70; 32]);
+    assert_eq!(decoded.exp_available, &[81; 32]);
     assert_eq!(bytes_of(decoded.owner), &[90; 80]);
     let entries: Vec<_> = decoded.entries().collect();
     assert_eq!(entries.len(), choices.len());
@@ -72,7 +74,7 @@ fn chunk_rejects_noncanonical_counts_padding_and_lengths() {
             let free_bit = 1 << (count % 8);
             packet[offset] |= free_bit;
             assert!(Instruction::parse(&packet).is_none());
-            packet.splice(packet.len() - 80..packet.len() - 80, [0; 41]);
+            packet.splice(packet.len() - 112..packet.len() - 112, [0; 41]);
             assert!(Instruction::parse(&packet).is_none());
         }
     }
@@ -84,9 +86,9 @@ fn fixed_instructions_decode_only_their_documented_shapes() {
         (0, 44),
         (1, 8),
         (2, 1332),
-        (3, 120),
+        (3, 152),
         (4, 0),
-        (6, 88),
+        (6, 120),
         (7, 1),
     ] {
         let mut packet = vec![opcode];

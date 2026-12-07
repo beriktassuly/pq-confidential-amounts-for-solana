@@ -31,6 +31,7 @@ pub enum PedxError {
     SelfTransfer = 6026,
     MaxPendingRange = 6027,
     ZeroDeposit = 6028,
+    AvailableMismatch = 6029,
 }
 
 impl PedxError {

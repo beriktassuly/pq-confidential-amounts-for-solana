@@ -232,6 +232,7 @@ fn withdraw(vm: &Fixture, wallet: &Wallet, after: &Opening, amount: u64) -> Vec<
         wire::WITHDRAW,
         bytes_of(&Withdraw {
             amount: amount.to_le_bytes(),
+            exp_available: after.commitment().to_bytes(),
             owner: vm.owner_write(wallet, after),
         }),
     );
@@ -474,6 +475,7 @@ fn step(
                 &prefix,
                 &decisions,
                 &sources,
+                updated.available.commitment().to_bytes(),
                 &vm.owner_write(wallet, &updated.available),
             );
             for (src, credit) in returns {

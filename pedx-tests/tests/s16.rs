@@ -128,6 +128,7 @@ impl Fixture {
         let apply = Apply {
             count: state.pending.log.count,
             digest: state.pending.log.digest,
+            exp_available: state.pending.log.aggregate,
             owner: OwnerWrite::zeroed(),
         };
         self.send(&[self.instruction(wire::APPLY, &apply)]).unwrap();
@@ -143,6 +144,11 @@ impl Fixture {
             wire::WITHDRAW,
             &Withdraw {
                 amount: amount.to_le_bytes(),
+                exp_available: points::subtract(
+                    self.state().state.available,
+                    points::public_commitment(amount).unwrap(),
+                )
+                .unwrap(),
                 owner: OwnerWrite {
                     expected_seq: self.state().state.anchor_seq,
                     ..OwnerWrite::zeroed()
@@ -210,6 +216,13 @@ fn partial_withdrawal_requires_linked_u64() {
         solana_sdk_ids::sysvar::instructions::id(),
         false,
     ));
+    let mut wrong = withdraw.clone();
+    wrong.data[9..41].copy_from_slice(&points::IDENTITY);
+    assert_eq!(
+        vm.send(&[verify.clone(), wrong]).unwrap_err(),
+        TransactionError::InstructionError(1, InstructionError::Custom(6029)),
+    );
+    assert_eq!(bytes_of(&vm.state()), bytes_of(&old_state));
     let result = vm.send(&[verify, withdraw]).unwrap();
     let account = vm.state();
     assert_eq!(account.state.available, remaining.to_bytes());
@@ -223,6 +236,21 @@ fn partial_withdrawal_requires_linked_u64() {
         .parse::<u64>()
         .unwrap();
     assert_eq!(result.compute_units_consumed, expected);
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn full_withdrawal_rejects_wrong_available() {
+    let mut vm = Fixture::new(200);
+    vm.apply_public_deposit();
+    let before = vm.state();
+    let mut withdraw = vm.withdrawal(200);
+    withdraw.data[9..41].copy_from_slice(&points::public_commitment(1).unwrap());
+    assert_eq!(
+        vm.send(&[withdraw]).unwrap_err(),
+        TransactionError::InstructionError(0, InstructionError::Custom(6029)),
+    );
+    assert_eq!(bytes_of(&vm.state()), bytes_of(&before));
 }
 
 #[test]

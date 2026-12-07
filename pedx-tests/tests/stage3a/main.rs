@@ -83,6 +83,7 @@ fn mixed_suffixes_return_credit_to_sender_in_grace() {
         &first_digest,
         &[fixture::Decision::Exclude(b.entry), accept(&c.entry)],
         &[src.address],
+        c.credit.opening.commitment().to_bytes(),
         &vm.owner_write(&dst, &c.credit.opening),
     );
     let stats = measure(&mut vm, &dst.signer, &[last]);
@@ -121,6 +122,7 @@ fn mixed_suffixes_return_credit_to_sender_in_grace() {
         &genesis,
         &[accept(&a.entry)],
         &[],
+        recipient_opening.commitment().to_bytes(),
         &vm.owner_write(&dst, &recipient_opening),
     );
     vm.run(&dst.signer, &[first]).unwrap();

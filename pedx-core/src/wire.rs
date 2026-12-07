@@ -51,6 +51,7 @@ pub struct Transfer {
 pub struct Apply {
     pub count: [u8; 8],
     pub digest: Bytes32,
+    pub exp_available: Bytes32,
     pub owner: OwnerWrite,
 }
 
@@ -58,6 +59,7 @@ pub struct Apply {
 #[repr(C)]
 pub struct Withdraw {
     pub amount: [u8; 8],
+    pub exp_available: Bytes32,
     pub owner: OwnerWrite,
 }
 
@@ -85,6 +87,7 @@ pub enum ChunkEntry<'a> {
 
 pub struct Chunk<'a> {
     pub prefix: &'a Bytes32,
+    pub exp_available: &'a Bytes32,
     pub owner: &'a OwnerWrite,
     count: u8,
     bitmap: &'a [u8],
@@ -110,8 +113,10 @@ impl<'a> Chunk<'a> {
         let entry_len = accepted * core::mem::size_of::<AcceptedEntry>()
             + excluded * core::mem::size_of::<ExcludedEntry>();
         let (entries, owner) = rest.split_at_checked(entry_len)?;
+        let (exp_available, owner) = owner.split_first_chunk()?;
         Some(Self {
             prefix,
+            exp_available,
             owner: bytemuck::try_from_bytes(owner).ok()?,
             count,
             bitmap,

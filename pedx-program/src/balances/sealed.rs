@@ -63,14 +63,38 @@ pub(super) fn process_chunk<'info>(
     // and, where applicable, add to available once per chunk.
     let mut accepted = None;
     let mut excluded = None;
-    let mut next_source = extra.iter().peekable();
-    let mint = destination.mint;
-    let incarnation = destination.state.incarnation;
     for entry in chunk.entries() {
         match entry {
             ChunkEntry::Accepted(entry) => collect(&mut accepted, entry.commitment)?,
-            ChunkEntry::Excluded(entry) => {
-                collect(&mut excluded, entry.commitment)?;
+            ChunkEntry::Excluded(entry) => collect(&mut excluded, entry.commitment)?,
+        }
+    }
+    let mut sealed_agg = state.sealed.log.aggregate;
+    for amount in [accepted, excluded].into_iter().flatten() {
+        sealed_agg =
+            points::subtract(sealed_agg, amount).ok_or(ProgramError::InvalidAccountData)?;
+    }
+    if remaining == 0 && sealed_agg != points::IDENTITY {
+        return Err(reject(PedxError::SealedAggregate));
+    }
+    let owner_update = if let Some(amount) = accepted {
+        let seq = next_owner_seq(state, chunk.owner)?;
+        let available =
+            points::add(state.available, amount).ok_or(ProgramError::InvalidAccountData)?;
+        if &available != chunk.exp_available {
+            return Err(reject(PedxError::AvailableMismatch));
+        }
+        Some((available, seq))
+    } else {
+        None
+    };
+
+    let mut next_source = extra.iter().peekable();
+    let mint = destination.mint;
+    let incarnation = destination.state.incarnation;
+    if excluded.is_some() {
+        for entry in chunk.entries() {
+            if let ChunkEntry::Excluded(entry) = entry {
                 let meta = exclusion_meta(entry);
                 let returned = match entry.kind {
                     journal::RETURN_KIND => false,
@@ -118,18 +142,7 @@ pub(super) fn process_chunk<'info>(
     }
 
     let state = &mut destination.state;
-    let mut sealed_agg = state.sealed.log.aggregate;
-    for amount in [accepted, excluded].into_iter().flatten() {
-        sealed_agg =
-            points::subtract(sealed_agg, amount).ok_or(ProgramError::InvalidAccountData)?;
-    }
-    if remaining == 0 && sealed_agg != points::IDENTITY {
-        return Err(reject(PedxError::SealedAggregate));
-    }
-    if let Some(amount) = accepted {
-        let seq = next_owner_seq(state, chunk.owner)?;
-        let available =
-            points::add(state.available, amount).ok_or(ProgramError::InvalidAccountData)?;
+    if let Some((available, seq)) = owner_update {
         save_available(state, available, chunk.owner, seq);
     }
     if remaining == 0 {

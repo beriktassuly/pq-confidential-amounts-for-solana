@@ -1,6 +1,6 @@
 use super::{
     fixture::{accept, chunk_ix, instruction, Decision, Fixture, Wallet},
-    measurements::{assert_baseline, measure, Stats},
+    measurements::{assert_baselines, measure, Stats},
     public_opening,
 };
 use bytemuck::Zeroable;
@@ -39,6 +39,7 @@ fn capacity(vm: &Fixture, dst: &Wallet, together: bool) -> (usize, usize, usize)
             &[0; 32],
             &choices,
             &sources,
+            [0; 32],
             &OwnerWrite::zeroed(),
         ));
         let tx = vm.transaction(&dst.signer, &instructions);
@@ -92,7 +93,14 @@ fn process_batch(n: usize, excluded: bool, together: bool) -> Stats {
     }
     let opening = public_opening(if excluded { 0 } else { n as u64 });
     let update = vm.owner_write(&dst, &opening);
-    instructions.push(chunk_ix(&dst, &prefix, &choices, &sources, &update));
+    instructions.push(chunk_ix(
+        &dst,
+        &prefix,
+        &choices,
+        &sources,
+        opening.commitment().to_bytes(),
+        &update,
+    ));
     let stats = measure(&mut vm, &dst.signer, &instructions);
     let state = vm.state(&dst).state;
     assert_eq!(state.sealed.log.count, [0; 8]);
@@ -141,13 +149,11 @@ fn h5_v1_capacity_cost_and_transaction_ratio() {
     assert!(n >= 26 && combined_n >= 26);
     assert!(accepted_marginal <= 2.0 * 823.0 && accepted_average <= 2.0 * 823.0);
     assert!(excluded_marginal <= 2.0 * 1600.0 && excluded_average <= 2.0 * 1600.0);
-    for (label, stats) in [
+    assert_baselines(&[
         ("process_accept_one", accepted_one),
-        ("process_accept_27", accepted),
+        ("process_accept_max", accepted),
         ("process_exclude_live_one", excluded_one),
         ("process_exclude_live_max", excluded),
         ("seal_process_exclude_live_max", combined),
-    ] {
-        assert_baseline(label, stats);
-    }
+    ]);
 }

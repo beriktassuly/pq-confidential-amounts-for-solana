@@ -1,7 +1,7 @@
 use super::{
     fixture::{accept, chunk_ix, instruction, meta, mode_ix, Decision, Fixture, Wallet},
     fund,
-    measurements::{assert_baseline, measure, measure_result},
+    measurements::{assert_baseline, assert_baselines, measure, measure_result},
 };
 use bytemuck::{bytes_of, Zeroable};
 use pedx_core::{
@@ -53,6 +53,7 @@ fn s13_rejects_unauthenticated_suffix_atomically() {
         &prefix,
         &[Decision::Exclude(unrelated)],
         &[src.address],
+        [0; 32],
         &OwnerWrite::zeroed(),
     );
     assert_eq!(
@@ -75,7 +76,7 @@ fn s14_requires_writable_source() {
     let prefix = seal(&mut vm, &dst, &[record]);
     let before = [vm.state(&src), vm.state(&dst)];
     let entries = [Decision::Exclude(record)];
-    let absent = chunk_ix(&dst, &prefix, &entries, &[], &OwnerWrite::zeroed());
+    let absent = chunk_ix(&dst, &prefix, &entries, &[], [0; 32], &OwnerWrite::zeroed());
     assert_eq!(
         vm.run(&dst.signer, &[absent]).unwrap_err(),
         error(0, PedxError::MissingReturnSource)
@@ -85,6 +86,7 @@ fn s14_requires_writable_source() {
         &prefix,
         &entries,
         &[src.address],
+        [0; 32],
         &OwnerWrite::zeroed(),
     );
     readonly.accounts.last_mut().unwrap().is_writable = false;
@@ -101,6 +103,7 @@ fn s14_requires_writable_source() {
 #[test]
 #[ignore = "requires the SBF program"]
 fn closed_or_recreated_source_parks_credit() {
+    let mut rows = Vec::new();
     for recreate in [false, true] {
         let mut vm = Fixture::new();
         let src = vm.wallet(20, 0);
@@ -119,6 +122,7 @@ fn closed_or_recreated_source_parks_credit() {
             &prefix,
             &[Decision::Exclude(record)],
             &[src.address],
+            [0; 32],
             &OwnerWrite::zeroed(),
         );
         let stats = measure(&mut vm, &dst.signer, &[ix]);
@@ -127,12 +131,13 @@ fn closed_or_recreated_source_parks_credit() {
         } else {
             "process_park_closed"
         };
-        assert_baseline(case, stats);
+        rows.push((case, stats));
         assert_parked(&vm, &dst, &before, &record);
         if recreate {
             assert_eq!(vm.state(&src).state.pending.log.count, [0; 8]);
         }
     }
+    assert_baselines(&rows);
 }
 
 #[test]
@@ -156,6 +161,7 @@ fn deposit_cannot_be_excluded() {
         &prefix,
         &[Decision::Exclude(record)],
         &[],
+        [0; 32],
         &OwnerWrite::zeroed(),
     );
     let (stats, result) = measure_result(&mut vm, &dst.signer, &[ix]);
@@ -179,6 +185,7 @@ fn excluded_return_parks_without_forwarding() {
         &prefix,
         &[Decision::Exclude(record)],
         &[],
+        [0; 32],
         &OwnerWrite::zeroed(),
     );
     let stats = measure(&mut vm, &dst.signer, &[ix]);
@@ -230,6 +237,7 @@ fn mint_modes_require_authority_and_move_forward() {
     );
     let withdraw = Withdraw {
         amount: 15u64.to_le_bytes(),
+        exp_available: points::IDENTITY,
         owner: vm.owner_write(&src, &super::public_opening(0)),
     };
     vm.run(
@@ -250,6 +258,7 @@ fn mint_modes_require_authority_and_move_forward() {
             &[0; 32],
             &[accept(&plan.entry)],
             &[],
+            [0; 32],
             &OwnerWrite::zeroed(),
         ),
         instruction(&dst, wire::WITHDRAW, bytes_of(&withdraw)),

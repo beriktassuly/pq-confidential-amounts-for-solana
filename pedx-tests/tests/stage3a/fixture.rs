@@ -200,6 +200,7 @@ impl Fixture {
         let apply = Apply {
             count: pending.count,
             digest: pending.digest,
+            exp_available: opening.commitment().to_bytes(),
             owner: self.owner_write(wallet, opening),
         };
         instruction(wallet, wire::APPLY, bytes_of(&apply))
@@ -359,6 +360,7 @@ pub fn chunk_ix(
     prefix: &Bytes32,
     entries: &[Decision],
     sources: &[Address],
+    exp_available: Bytes32,
     owner: &OwnerWrite,
 ) -> Instruction {
     let count = u8::try_from(entries.len()).unwrap();
@@ -375,6 +377,7 @@ pub fn chunk_ix(
             }
         }
     }
+    payload.extend_from_slice(&exp_available);
     payload.extend_from_slice(bytes_of(owner));
     let mut ix = instruction(wallet, wire::PROCESS, &payload);
     ix.accounts.extend(

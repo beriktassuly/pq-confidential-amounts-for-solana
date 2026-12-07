@@ -104,7 +104,7 @@ fn whole_bucket_in_one_chunk_credits_accepted_value() {
     run_chunk(
         &mut account,
         &mut [],
-        &chunk_data(&prefixes[0], &picks, &owner_write(0, 0xaa)),
+        &chunk_data_with_available(&prefixes[0], &picks, &owner_write(0, 0xaa), pt(23)),
     )
     .unwrap();
 
@@ -140,13 +140,17 @@ fn backward_chunks_peel_the_bucket_down_to_genesis() {
 
     // Newest chunk first; the middle chunk holds only exclusions and does
     // not touch the owner record. (start, end, marker, expected_seq, seq_after)
-    let steps = [(4, 6, 0x14, 0, 1), (2, 4, 0x12, 1, 1), (0, 2, 0x10, 1, 2)];
-    for (start, end, marker, expected_seq, seq_after) in steps {
+    let steps = [
+        (4, 6, 0x14, 0, 1, 13),
+        (2, 4, 0x12, 1, 1, 13),
+        (0, 2, 0x10, 1, 2, 15),
+    ];
+    for (start, end, marker, expected_seq, seq_after, available) in steps {
         let write = owner_write(expected_seq, marker);
         run_chunk(
             &mut account,
             &mut sources,
-            &chunk_data(&prefixes[start], &plan[start..end], &write),
+            &chunk_data_with_available(&prefixes[start], &plan[start..end], &write, pt(available)),
         )
         .unwrap();
         assert_eq!(account.state.anchor_seq, u64::to_le_bytes(seq_after));
@@ -280,10 +284,11 @@ fn last_chunk_must_reach_the_genesis_of_the_sealed_bucket() {
     run_chunk(
         &mut partial,
         &mut [],
-        &chunk_data(
+        &chunk_data_with_available(
             &prefixes[1],
             &[Pick::Accept(records[1])],
             &owner_write(0, 1),
+            pt(6),
         ),
     )
     .unwrap();
@@ -376,6 +381,18 @@ fn accepted_value_requires_the_current_owner_sequence() {
         &prefixes[0],
         &[Pick::Accept(records[0])],
         &owner_write(3, 1),
+    );
+    assert_eq!(
+        run_chunk(&mut account, &mut [], &data),
+        Err(reject(PedxError::AvailableMismatch))
+    );
+    assert_eq!(bytes_of(&account), bytes_of(&before));
+
+    let data = chunk_data_with_available(
+        &prefixes[0],
+        &[Pick::Accept(records[0])],
+        &owner_write(3, 1),
+        pt(4),
     );
     run_chunk(&mut account, &mut [], &data).unwrap();
     assert_eq!(account.state.anchor_seq, 4u64.to_le_bytes());
@@ -658,10 +675,22 @@ fn random_backward_schedules_conserve_value() {
         while end > 0 {
             let start = end - 1 - rng.below(end as u64) as usize;
             let chunk = &plan[start..end];
+            let available =
+                chunk
+                    .iter()
+                    .fold(account.state.available, |available, pick| match pick {
+                        Pick::Accept(record) => points::add(available, record.commitment).unwrap(),
+                        Pick::Exclude(_) => available,
+                    });
             run_chunk(
                 &mut account,
                 &mut sources,
-                &chunk_data(&prefixes[start], chunk, &owner_write(seq, 1)),
+                &chunk_data_with_available(
+                    &prefixes[start],
+                    chunk,
+                    &owner_write(seq, 1),
+                    available,
+                ),
             )
             .unwrap();
             if chunk.iter().any(|pick| matches!(pick, Pick::Accept(_))) {

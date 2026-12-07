@@ -47,7 +47,12 @@ fn settlement_instructions_run_until_frozen() {
         let mut account = mock(&DST, DST_INC);
         let record = deposit_rec(4);
         let prefixes = seal_bucket(&mut account, &DST, &[record]);
-        let data = chunk_data(&prefixes[0], &[Pick::Accept(record)], &owner_write(0, 1));
+        let data = chunk_data_with_available(
+            &prefixes[0],
+            &[Pick::Accept(record)],
+            &owner_write(0, 1),
+            record.commitment,
+        );
         check(blocked, dispatch(&setup, &mut account, &data, &mut []));
 
         let mut account = mock(&DST, DST_INC);
@@ -316,6 +321,7 @@ fn apply_requires_the_exact_pending_snapshot_and_sequence() {
     let snapshot = |state: &AccountState, seq: u64| wire::Apply {
         count: state.pending.log.count,
         digest: state.pending.log.digest,
+        exp_available: pt(12),
         owner: owner_write(seq, 0x77),
     };
 
@@ -323,7 +329,10 @@ fn apply_requires_the_exact_pending_snapshot_and_sequence() {
     wrong_count.count = 1u64.to_le_bytes();
     let mut wrong_digest = snapshot(&account.state, 5);
     wrong_digest.digest[0] ^= 1;
+    let mut wrong_available = snapshot(&account.state, 5);
+    wrong_available.exp_available = pt(13);
     for (apply, error) in [
+        (wrong_available, PedxError::AvailableMismatch),
         (wrong_count, PedxError::PendingSnapshot),
         (wrong_digest, PedxError::PendingSnapshot),
         (snapshot(&account.state, 4), PedxError::OwnerSeq),
