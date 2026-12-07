@@ -14,7 +14,7 @@ authors:
 repository-code: "https://github.com/beriktassuly/pq-confidential-amounts-for-solana"
 url: "https://github.com/beriktassuly/pq-confidential-amounts-for-solana"
 license: Apache-2.0
-version: "0.2.0"
+version: "0.3.0"
 date-released: "2026-12-06"
 # preferred-citation: add the ePrint entry once the preprint is out.
 keywords:
