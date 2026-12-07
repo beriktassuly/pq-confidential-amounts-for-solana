@@ -53,8 +53,7 @@ fn s13_rejects_unauthenticated_suffix_atomically() {
         &prefix,
         &[Decision::Exclude(unrelated)],
         &[src.address],
-        [0; 32],
-        &OwnerWrite::zeroed(),
+        None,
     );
     assert_eq!(
         vm.run(&dst.signer, &[ix]).unwrap_err(),
@@ -76,19 +75,12 @@ fn s14_requires_writable_source() {
     let prefix = seal(&mut vm, &dst, &[record]);
     let before = [vm.state(&src), vm.state(&dst)];
     let entries = [Decision::Exclude(record)];
-    let absent = chunk_ix(&dst, &prefix, &entries, &[], [0; 32], &OwnerWrite::zeroed());
+    let absent = chunk_ix(&dst, &prefix, &entries, &[], None);
     assert_eq!(
         vm.run(&dst.signer, &[absent]).unwrap_err(),
         error(0, PedxError::MissingReturnSource)
     );
-    let mut readonly = chunk_ix(
-        &dst,
-        &prefix,
-        &entries,
-        &[src.address],
-        [0; 32],
-        &OwnerWrite::zeroed(),
-    );
+    let mut readonly = chunk_ix(&dst, &prefix, &entries, &[src.address], None);
     readonly.accounts.last_mut().unwrap().is_writable = false;
     assert_eq!(
         vm.run(&dst.signer, &[readonly]).unwrap_err(),
@@ -122,8 +114,7 @@ fn closed_or_recreated_source_parks_credit() {
             &prefix,
             &[Decision::Exclude(record)],
             &[src.address],
-            [0; 32],
-            &OwnerWrite::zeroed(),
+            None,
         );
         let stats = measure(&mut vm, &dst.signer, &[ix]);
         let case = if recreate {
@@ -156,14 +147,7 @@ fn deposit_cannot_be_excluded() {
     vm.run(&dst.signer, &[instruction(&dst, wire::SEAL, &[])])
         .unwrap();
     let before = vm.state(&dst);
-    let ix = chunk_ix(
-        &dst,
-        &prefix,
-        &[Decision::Exclude(record)],
-        &[],
-        [0; 32],
-        &OwnerWrite::zeroed(),
-    );
+    let ix = chunk_ix(&dst, &prefix, &[Decision::Exclude(record)], &[], None);
     let (stats, result) = measure_result(&mut vm, &dst.signer, &[ix]);
     assert_eq!(result.unwrap_err(), error(0, PedxError::DepositExclusion));
     assert_baseline("process_reject_deposit", stats);
@@ -180,14 +164,7 @@ fn excluded_return_parks_without_forwarding() {
     let prefix = seal(&mut vm, &dst, &[record]);
     let before = vm.state(&dst).state;
     let source_before = vm.state(&src);
-    let ix = chunk_ix(
-        &dst,
-        &prefix,
-        &[Decision::Exclude(record)],
-        &[],
-        [0; 32],
-        &OwnerWrite::zeroed(),
-    );
+    let ix = chunk_ix(&dst, &prefix, &[Decision::Exclude(record)], &[], None);
     let stats = measure(&mut vm, &dst.signer, &[ix]);
     assert_baseline("process_park_return", stats);
     assert_parked(&vm, &dst, &before, &record);
@@ -258,8 +235,7 @@ fn mint_modes_require_authority_and_move_forward() {
             &[0; 32],
             &[accept(&plan.entry)],
             &[],
-            [0; 32],
-            &OwnerWrite::zeroed(),
+            Some(wire::OwnerTrailer::zeroed()),
         ),
         instruction(&dst, wire::WITHDRAW, bytes_of(&withdraw)),
     ];

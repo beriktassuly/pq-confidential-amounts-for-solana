@@ -101,7 +101,7 @@ case "${1:-}" in
         cargo "+$fuzz_rust" metadata --locked --manifest-path fuzz/Cargo.toml \
             --format-version 1 > /dev/null
         cargo "+$fuzz_rust" fuzz run wire target/fuzz-corpus -- \
-            -max_total_time="$seconds" -max_len=26953 \
+            -max_total_time="$seconds" -max_len=26912 \
             -artifact_prefix="$PWD/target/fuzz-artifacts/"
         ;;
     bench)

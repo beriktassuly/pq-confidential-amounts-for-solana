@@ -360,9 +360,14 @@ pub fn chunk_ix(
     prefix: &Bytes32,
     entries: &[Decision],
     sources: &[Address],
-    exp_available: Bytes32,
-    owner: &OwnerWrite,
+    trailer: Option<wire::OwnerTrailer>,
 ) -> Instruction {
+    assert_eq!(
+        trailer.is_some(),
+        entries
+            .iter()
+            .any(|entry| matches!(entry, Decision::Accept(_))),
+    );
     let count = u8::try_from(entries.len()).unwrap();
     let mut payload = prefix.to_vec();
     payload.push(count);
@@ -377,8 +382,9 @@ pub fn chunk_ix(
             }
         }
     }
-    payload.extend_from_slice(&exp_available);
-    payload.extend_from_slice(bytes_of(owner));
+    if let Some(trailer) = trailer {
+        payload.extend_from_slice(bytes_of(&trailer));
+    }
     let mut ix = instruction(wallet, wire::PROCESS, &payload);
     ix.accounts.extend(
         sources

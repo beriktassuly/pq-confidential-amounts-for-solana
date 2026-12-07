@@ -78,13 +78,14 @@ pub(super) fn process_chunk<'info>(
         return Err(reject(PedxError::SealedAggregate));
     }
     let owner_update = if let Some(amount) = accepted {
-        let seq = next_owner_seq(state, chunk.owner)?;
+        let trailer = chunk.trailer.ok_or(reject(PedxError::InvalidWire))?;
+        let seq = next_owner_seq(state, &trailer.owner)?;
         let available =
             points::add(state.available, amount).ok_or(ProgramError::InvalidAccountData)?;
-        if &available != chunk.exp_available {
+        if available != trailer.exp_available {
             return Err(reject(PedxError::AvailableMismatch));
         }
-        Some((available, seq))
+        Some((available, &trailer.owner, seq))
     } else {
         None
     };
@@ -142,8 +143,8 @@ pub(super) fn process_chunk<'info>(
     }
 
     let state = &mut destination.state;
-    if let Some((available, seq)) = owner_update {
-        save_available(state, available, chunk.owner, seq);
+    if let Some((available, owner, seq)) = owner_update {
+        save_available(state, available, owner, seq);
     }
     if remaining == 0 {
         state.cursor = bytemuck::Zeroable::zeroed();

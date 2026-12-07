@@ -470,14 +470,14 @@ fn step(
                 prefix = [0; 32];
             }
             updated.seq += u64::from(accepts);
-            let ix = chunk_ix(
-                wallet,
-                &prefix,
-                &decisions,
-                &sources,
-                updated.available.commitment().to_bytes(),
-                &vm.owner_write(wallet, &updated.available),
-            );
+            let trailer = decisions
+                .iter()
+                .any(|entry| matches!(entry, Decision::Accept(_)))
+                .then(|| wire::OwnerTrailer {
+                    exp_available: updated.available.commitment().to_bytes(),
+                    owner: vm.owner_write(wallet, &updated.available),
+                });
+            let ix = chunk_ix(wallet, &prefix, &decisions, &sources, trailer);
             for (src, credit) in returns {
                 next[src].pending.push(credit);
             }

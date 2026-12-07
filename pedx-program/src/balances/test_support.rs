@@ -183,8 +183,10 @@ pub(super) fn chunk_data_with_available(
             Pick::Exclude(record) => data.extend_from_slice(bytes_of(&record.excluded())),
         }
     }
-    data.extend_from_slice(&exp_available);
-    data.extend_from_slice(bytes_of(owner));
+    if picks.iter().any(|pick| matches!(pick, Pick::Accept(_))) {
+        data.extend_from_slice(&exp_available);
+        data.extend_from_slice(bytes_of(owner));
+    }
     data
 }
 

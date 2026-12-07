@@ -16,8 +16,10 @@ fn chunk(choices: &[bool]) -> Vec<u8> {
         let byte = u8::try_from(i + 1).unwrap();
         packet.extend(vec![byte; if excluded { 105 } else { 64 }]);
     }
-    packet.extend([81; 32]);
-    packet.extend([90; 80]);
+    if choices.contains(&false) {
+        packet.extend([81; 32]);
+        packet.extend([90; 80]);
+    }
     packet
 }
 
@@ -28,8 +30,13 @@ fn check_chunk(choices: &[bool]) {
     };
     assert_eq!(usize::from(decoded.count()), choices.len());
     assert_eq!(decoded.prefix, &[70; 32]);
-    assert_eq!(decoded.exp_available, &[81; 32]);
-    assert_eq!(bytes_of(decoded.owner), &[90; 80]);
+    if choices.contains(&false) {
+        let trailer = decoded.trailer.unwrap();
+        assert_eq!(trailer.exp_available, [81; 32]);
+        assert_eq!(bytes_of(&trailer.owner), &[90; 80]);
+    } else {
+        assert!(decoded.trailer.is_none());
+    }
     let entries: Vec<_> = decoded.entries().collect();
     assert_eq!(entries.len(), choices.len());
     for (i, (&excluded, entry)) in choices.iter().zip(entries).enumerate() {
@@ -52,6 +59,10 @@ fn chunk_decodes_both_record_widths_in_bitmap_order() {
     }
     check_chunk(&[false; 255]);
     check_chunk(&[true; 255]);
+    let mut maximum = [true; 255];
+    maximum[254] = false;
+    check_chunk(&maximum);
+    assert_eq!(chunk(&maximum).len(), 26_912);
 }
 
 #[test]
@@ -74,10 +85,23 @@ fn chunk_rejects_noncanonical_counts_padding_and_lengths() {
             let free_bit = 1 << (count % 8);
             packet[offset] |= free_bit;
             assert!(Instruction::parse(&packet).is_none());
-            packet.splice(packet.len() - 112..packet.len() - 112, [0; 41]);
+            let trailer_len = if choices.contains(&false) { 112 } else { 0 };
+            let end = packet.len() - trailer_len;
+            packet.splice(end..end, [0; 41]);
             assert!(Instruction::parse(&packet).is_none());
         }
     }
+}
+
+#[test]
+fn chunk_trailer_is_required_exactly_when_an_entry_is_accepted() {
+    let mut excludes_only = chunk(&[true, true]);
+    excludes_only.extend([0; 112]);
+    assert!(Instruction::parse(&excludes_only).is_none());
+
+    let mut mixed = chunk(&[true, false]);
+    mixed.truncate(mixed.len() - 112);
+    assert!(Instruction::parse(&mixed).is_none());
 }
 
 #[test]
