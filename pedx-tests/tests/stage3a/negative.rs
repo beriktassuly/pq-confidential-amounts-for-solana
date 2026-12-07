@@ -2,9 +2,11 @@ use super::{
     fixture::{accept, chunk_ix, instruction, meta, mode_ix, Decision, Fixture, Wallet},
     fund,
     measurements::{assert_baseline, assert_baselines, measure, measure_result},
+    public_opening,
 };
 use bytemuck::{bytes_of, Zeroable};
 use pedx_core::{
+    crypto::Opening,
     error::PedxError,
     journal::{self, Domain},
     points,
@@ -15,6 +17,8 @@ use solana_account::Account;
 use solana_instruction::{error::InstructionError, AccountMeta, Instruction};
 use solana_signer::Signer;
 use solana_transaction_error::TransactionError;
+use solana_zk_elgamal_proof_interface::instruction::ProofInstruction;
+use solana_zk_sdk::zk_elgamal_proof_program::build_batched_range_proof_u64_data;
 
 pub(super) fn error(index: u8, reason: PedxError) -> TransactionError {
     TransactionError::InstructionError(index, InstructionError::Custom(reason.code()))
@@ -488,4 +492,76 @@ fn zero_deposit_is_rejected() {
         error(0, PedxError::ZeroDeposit)
     );
     assert_eq!(bytes_of(&vm.state(&wallet)), bytes_of(&before));
+}
+
+fn withdrawal_with_proof(
+    vm: &Fixture,
+    wallet: &Wallet,
+    amount: u64,
+    remaining: &Opening,
+) -> [Instruction; 2] {
+    let commitment = remaining.commitment();
+    let proof = build_batched_range_proof_u64_data(
+        vec![&commitment],
+        vec![remaining.amount],
+        vec![64],
+        vec![&remaining.blinding],
+    )
+    .unwrap();
+    let data = Withdraw {
+        amount: amount.to_le_bytes(),
+        exp_available: commitment.to_bytes(),
+        owner: vm.owner_write(wallet, remaining),
+    };
+    let mut withdraw = instruction(wallet, wire::WITHDRAW, bytes_of(&data));
+    withdraw.accounts.push(AccountMeta::new_readonly(
+        solana_sdk_ids::sysvar::instructions::id(),
+        false,
+    ));
+    [
+        ProofInstruction::VerifyBatchedRangeProofU64.encode_verify_proof(None, &proof),
+        withdraw,
+    ]
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn apply_rejects_a_stale_balance_after_a_replacement_withdrawal() {
+    let mut vm = Fixture::new();
+    let wallet = vm.wallet(20, 100);
+    fund(&mut vm, &wallet, 100);
+    let expected_seq = vm.state(&wallet).state.anchor_seq;
+    let first = withdrawal_with_proof(&vm, &wallet, 19, &public_opening(81));
+    let second = withdrawal_with_proof(&vm, &wallet, 31, &public_opening(69));
+    for instructions in [&first, &second] {
+        let Some(wire::Instruction::Withdraw(data)) =
+            wire::Instruction::parse(&instructions[1].data)
+        else {
+            panic!("expected a withdrawal");
+        };
+        assert_eq!(data.owner.expected_seq, expected_seq);
+    }
+    vm.run(&wallet.signer, &second).unwrap();
+    vm.assert_opening(&wallet, &public_opening(69));
+    vm.run(
+        &wallet.signer,
+        &[instruction(&wallet, wire::DEPOSIT, &7u64.to_le_bytes())],
+    )
+    .unwrap();
+
+    let before = vm.state(&wallet);
+    assert_eq!(
+        u64::from_le_bytes(before.state.anchor_seq),
+        u64::from_le_bytes(expected_seq) + 1,
+    );
+    let stale = vm.apply_ix(&wallet, &public_opening(88));
+    assert_eq!(
+        vm.run(&wallet.signer, &[stale]).unwrap_err(),
+        error(0, PedxError::AvailableMismatch),
+    );
+    assert_eq!(bytes_of(&vm.state(&wallet)), bytes_of(&before));
+
+    let actual = public_opening(76);
+    vm.apply(&wallet, &actual);
+    vm.assert_opening(&wallet, &actual);
 }
