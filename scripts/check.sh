@@ -108,6 +108,9 @@ case "${1:-}" in
         ;;
     bench)
         cargo_pinned run --locked --release -p pedx-bench --bin xwing
+        cpu_model=$(awk -F ': ' '/^model name[[:space:]]*:/ { print $2; exit }' /proc/cpuinfo 2>/dev/null || true)
+        printf 'CPU model: %s\n' "${cpu_model:-unknown}"
+        cargo_pinned run --locked --release -p pedx-core --example prover_timing
         ;;
     cu)
         trap 'du -sh target 2>/dev/null || true; du -sh target/build target/deploy 2>/dev/null || true; df -h .' EXIT
