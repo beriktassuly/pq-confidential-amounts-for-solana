@@ -73,28 +73,6 @@ const FORMATS: &[Format] = &[
     },
     // SHA-256 with a tag: client derivations.
     Format {
-        name: "r_digest",
-        function: Function::Sha256,
-        label: Some("pedx1/r-digest"),
-        fields: &[("dst", 32), ("x", 8), ("nonce", 16)],
-        output: 32,
-    },
-    Format {
-        name: "eseed_digest",
-        function: Function::Sha256,
-        label: Some("pedx1/eseed-digest"),
-        fields: &[
-            ("mint", 32),
-            ("src", 32),
-            ("dst", 32),
-            ("x", 8),
-            ("r", 32),
-            ("ek_hash", 32),
-            ("ek_version", 4),
-        ],
-        output: 32,
-    },
-    Format {
         name: "credit_anchor",
         function: Function::Sha256,
         label: Some("pedx1/credit-anchor"),
@@ -113,26 +91,6 @@ const FORMATS: &[Format] = &[
             ("b", 8),
             ("r_b", 32),
             ("salt", 32),
-        ],
-        output: 32,
-    },
-    Format {
-        name: "prover_digest_u64",
-        function: Function::Sha256,
-        label: Some("pedx1/prover-digest"),
-        fields: &[("context", 264), ("v_1", 8), ("gamma_1", 32)],
-        output: 32,
-    },
-    Format {
-        name: "prover_digest_u128",
-        function: Function::Sha256,
-        label: Some("pedx1/prover-digest"),
-        fields: &[
-            ("context", 264),
-            ("v_1", 8),
-            ("gamma_1", 32),
-            ("v_2", 8),
-            ("gamma_2", 32),
         ],
         output: 32,
     },
@@ -245,7 +203,9 @@ const FORMATS: &[Format] = &[
             ("mint", 32),
             ("src", 32),
             ("out_counter", 8),
-            ("r_digest", 32),
+            ("dst", 32),
+            ("x", 8),
+            ("nonce", 16),
             ("rho", 64),
         ],
         output: 64,
@@ -254,7 +214,16 @@ const FORMATS: &[Format] = &[
         name: "eseed",
         function: Function::Expand("k_es"),
         label: Some("pedx1/eseed"),
-        fields: &[("nonce", 16), ("eseed_digest", 32)],
+        fields: &[
+            ("nonce", 16),
+            ("mint", 32),
+            ("src", 32),
+            ("dst", 32),
+            ("x", 8),
+            ("r", 32),
+            ("ek_hash", 32),
+            ("ek_version", 4),
+        ],
         output: 64,
     },
     Format {
@@ -286,7 +255,13 @@ const FORMATS: &[Format] = &[
         name: "prover_scalar",
         function: Function::Expand("k_pr"),
         label: Some("pedx1/prover-scalar"),
-        fields: &[("d_pr", 32), ("rho_pr", 64), ("index", 4)],
+        fields: &[
+            ("context", 264),
+            ("v_1", 8),
+            ("gamma_1", 32),
+            ("rho_pr", 64),
+            ("index", 4),
+        ],
         output: 64,
     },
     // The channel key: HKDF-SHA512 under the shared secret, no label.
@@ -402,10 +377,13 @@ fn plain_digests_and_anchors() {
 }
 
 #[test]
-fn prover_digest_length_determines_the_number_of_openings() {
-    let tag = tagged("pedx1/prover-digest").len();
-    assert_eq!(format_of("prover_digest_u64").input_len(), tag + 264 + 40);
-    assert_eq!(format_of("prover_digest_u128").input_len(), tag + 264 + 80);
+fn prover_input_length_determines_the_number_of_openings() {
+    let format = format_of("prover_scalar");
+    let tag = tagged("pedx1/prover-scalar").len();
+    let fixed = tag + 264 + 64 + 4;
+    assert_eq!(format_of("r_mask").input_len(), 200);
+    assert_eq!(format_of("eseed").input_len(), 200);
+    assert_eq!(format.input_len(), fixed + 40);
     let untagged: Vec<usize> = FORMATS
         .iter()
         .filter(|format| format.function == Function::Sha256 && format.label.is_none())
@@ -413,7 +391,14 @@ fn prover_digest_length_determines_the_number_of_openings() {
         .collect();
     // A batched context holds at most eight commitments.
     for m in 1..=8usize {
-        let length = tag + 264 + 40 * m;
+        let mut fields = format.fields[..1].to_vec();
+        for _ in 0..m {
+            fields.extend_from_slice(&format.fields[1..3]);
+        }
+        fields.extend_from_slice(&format.fields[3..]);
+        let length = tag + fields.iter().map(|(_, width)| width).sum::<usize>();
+        assert_eq!(length, fixed + 40 * m);
+        assert_eq!((length - fixed) / 40, m);
         assert!(!untagged.contains(&length), "{m} openings");
     }
 }
@@ -526,17 +511,18 @@ fn table_reproduces_the_protocol_vectors() {
     assert_eq!(ek_hash, v.get("ek_hash"));
 
     // Credit.
-    let r_digest = sha("r_digest", &[&dst, &amount, &nonce]);
     let mask = prf(
         "r_mask",
         v.get("k_r"),
-        &[&mint, &src, &counter, r_digest.as_slice(), &rho],
+        &[&mint, &src, &counter, &dst, &amount, &nonce, &rho],
     );
     let r = reduce(&xor(&rho, &mask));
     assert_eq!(r, v.get("r"));
-    let eseed_digest = sha(
-        "eseed_digest",
+    let eseed = prf(
+        "eseed",
+        v.get("k_es"),
         &[
+            &nonce,
             &mint,
             &src,
             &dst,
@@ -546,7 +532,6 @@ fn table_reproduces_the_protocol_vectors() {
             &version,
         ],
     );
-    let eseed = prf("eseed", v.get("k_es"), &[&nonce, eseed_digest.as_slice()]);
     assert_eq!(eseed, v.get("eseed"));
     let ct_hash = sha("ct_hash", &[v.get("ct")]);
     let key = channel(
@@ -643,21 +628,18 @@ fn table_reproduces_the_protocol_vectors() {
     let mut context = [0u8; 264];
     context[..32].copy_from_slice(&commitment);
     context[256] = 64;
-    let d_pr = sha(
-        "prover_digest_u64",
-        &[
-            &context,
-            &42u64.to_le_bytes(),
-            Scalar::from(7u64).as_bytes(),
-        ],
-    );
-    assert_eq!(d_pr, v.get("d_pr"));
     let rho_pr = [0x63u8; 64];
     for (index, name) in [(0u32, "s_0"), (1, "s_1"), (131, "s_131")] {
         let wide = prf(
             "prover_scalar",
             v.get("k_pr"),
-            &[d_pr.as_slice(), &rho_pr, &index.to_le_bytes()],
+            &[
+                &context,
+                &42u64.to_le_bytes(),
+                Scalar::from(7u64).as_bytes(),
+                &rho_pr,
+                &index.to_le_bytes(),
+            ],
         );
         assert_eq!(reduce(&wide), v.get(name), "{name}");
     }

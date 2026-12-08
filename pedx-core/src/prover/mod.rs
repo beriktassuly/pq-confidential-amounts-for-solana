@@ -8,9 +8,9 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{Opening, RootKeys};
 
-pub(crate) use scalars::prover_digest;
 #[cfg(test)]
 pub(crate) use scalars::prover_scalar;
+pub(crate) use scalars::prover_statement;
 use scalars::ScalarSource;
 
 mod generators;
@@ -81,8 +81,8 @@ impl RootKeys {
         rho_pr: &[u8; 64],
     ) -> Result<(BatchedRangeProofContext, P, u32), ProverError> {
         let context = proof_context(entries, dimension)?;
-        let digest = prover_digest(cast_ref(&context), entries);
-        let mut scalars = ScalarSource::new(self.prover_key(), &digest, rho_pr);
+        let statement = prover_statement(cast_ref(&context), entries);
+        let mut scalars = ScalarSource::new(self.prover_key(), &statement, rho_pr);
         let mut transcript = transcript::batched_range_proof_transcript(&context);
         let amounts = Zeroizing::new(
             entries

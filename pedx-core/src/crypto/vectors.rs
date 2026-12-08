@@ -105,6 +105,7 @@ fn make_pedx_vectors() -> String {
     let payment = Payment {
         channel: &channel,
         receiver_key: &ek,
+        ek_hash: rx.fingerprint(),
         available: &available,
         amount: 67,
         out_counter: 5,
@@ -202,9 +203,10 @@ fn make_pedx_vectors() -> String {
         .prove_range_with_entropy(&prover_entries, 64, &rho_pr)
         .unwrap();
     assert_eq!(count, 132);
-    let prover_digest = crate::prover::prover_digest(bytemuck::cast_ref(&context), &prover_entries);
+    let prover_statement =
+        crate::prover::prover_statement(bytemuck::cast_ref(&context), &prover_entries);
     let prover_scalar =
-        |i| crate::prover::prover_scalar(keys.prover_key(), &prover_digest, &rho_pr, i);
+        |i| crate::prover::prover_scalar(keys.prover_key(), &prover_statement, &rho_pr, i);
     let scalars = [prover_scalar(0), prover_scalar(1), prover_scalar(131)];
     let proof_hash = sha256(&[bytemuck::bytes_of(&proof)]);
 
@@ -242,7 +244,6 @@ fn make_pedx_vectors() -> String {
         ("ae", &owner.ae),
         ("salt", &salt),
         ("A", &owner.anchor),
-        ("d_pr", &*prover_digest),
         ("s_0", scalars[0].as_bytes()),
         ("s_1", scalars[1].as_bytes()),
         ("s_131", scalars[2].as_bytes()),
