@@ -63,13 +63,9 @@ Inputs: `mint`, `src`, `dst`; the amount `x` as `u64`; `out_counter` and `availa
 ```text
 nonce = random[16]
 rho   = random[64]
-r     = reduce64(rho XOR PRF(k_r, "pedx1/r",
-            mint ‖ src ‖ u64(out_counter) ‖
-            SHA256(tag("pedx1/r-digest") ‖ dst ‖ u64(x) ‖ nonce) ‖ rho, 64))
+r     = reduce64(rho XOR PRF(k_r, "pedx1/r", mint ‖ src ‖ u64(out_counter) ‖ dst ‖ u64(x) ‖ nonce ‖ rho, 64))
 C     = x*G + r*H
-eseed = PRF(k_es, "pedx1/eseed",
-            nonce ‖ SHA256(tag("pedx1/eseed-digest") ‖ mint ‖ src ‖ dst ‖ u64(x) ‖ r ‖
-                           ek_hash_dst ‖ u32(ek_version_dst)), 64)
+eseed = PRF(k_es, "pedx1/eseed", nonce ‖ mint ‖ src ‖ dst ‖ u64(x) ‖ r ‖ ek_hash_dst ‖ u32(ek_version_dst), 64)
 (ss[32], ct[1120]) = XWing.EncapsulateDerand(ek_dst, eseed)
 K[72] = HKDF-SHA512(salt = "pedx1/chan", IKM = ss,
             info = mint ‖ src ‖ dst ‖ C ‖ u32(ek_version_dst) ‖ nonce ‖
@@ -133,9 +129,7 @@ TransferPq, and WithdrawPq unless its remainder is the identity ([S16](#s16-the-
 
 ```text
 rho_pr = random[64]
-d_pr   = SHA256(tag("pedx1/prover-digest") ‖ context ‖
-                u64(v_1) ‖ γ_1 ‖ … ‖ u64(v_m) ‖ γ_m)
-s_i    = reduce64(PRF(k_pr, "pedx1/prover-scalar", d_pr ‖ rho_pr ‖ u32(i), 64))      i = 0, 1, 2, …
+s_i  = reduce64(PRF(k_pr, "pedx1/prover-scalar", context ‖ u64(v_1) ‖ γ_1 ‖ … ‖ u64(v_m) ‖ γ_m ‖ rho_pr ‖ u32(i), 64))
 ```
 
 The prover uses `s_0, s_1, …` in this order: `a_blinding`; `s_L[0] … s_L[N−1]`; `s_R[0] … s_R[N−1]`; `s_blinding`; the blinding of `T_1`; the blinding of `T_2`. `N` is the sum of the bit lengths. That is `2N + 4` scalars: 260 for a transfer (`N = 128`) and 132 for a withdrawal (`N = 64`).
@@ -467,7 +461,7 @@ v0.3.0 differs from v0.2.0 in these places. All but the second change bytes that
 
 v0.2.0 differs from v0.1.0 in these places. The first five change bytes that clients and the program exchange or derive, so the two releases do not interoperate.
 
-- `r` and `eseed`: the inner digests carry the tags `pedx1/r-digest` and `pedx1/eseed-digest`; the `eseed` digest also covers `ek_hash_dst` and `ek_version_dst`.
+- `r` and `eseed`: the inner digests are domain-separated; the `eseed` digest also covers `ek_hash_dst` and `ek_version_dst`.
 - `K`: the `info` also covers `ek_hash_dst` and `SHA256(ct)`.
 - `rest_Transfer`: both hashes carry a tag, and the inner one covers `ek_version`.
 - TransferPq: the new field `src_inc`, checked by the program (`SourceIncarnation`); a transfer to the source account itself is rejected (`SelfTransfer`).
