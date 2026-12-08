@@ -1,10 +1,10 @@
 # PedKEM protocol specification
 
-Prototype, protocol label `pedx1`, release v0.2.0. PedKEM is the construction; `pedx` is its code name in crates, labels and identifiers, and the KEM is X-Wing throughout.
+Prototype, protocol label `pedx1`, release v0.3.0. PedKEM is the construction; `pedx` is its code name in crates, labels and identifiers, and the KEM is X-Wing throughout.
 
-Releases are told apart by their git tags, not by the label. The formats of v0.2.0 are not compatible with those of v0.1.0; [Versions](#versions) lists the differences.
+Releases are told apart by their git tags, not by the label. The formats of v0.3.0 are not compatible with those of earlier releases; [Versions](#versions) lists the differences.
 
-This document specifies what the code in this repository does: key derivation, the credit sent with a transfer, the owner's balance record, the hash log, the instructions and the account layout. Where this text and the code disagree, one of them has a bug; please report it.
+This document specifies what the code in this repository does: key derivation, the credit sent with a transfer, the owner's balance record, the range-proof prover, the hash log, the instructions and the account layout. Where this text and the code disagree, one of them has a bug; please report it.
 
 The security argument is not here. It is in [DESIGN.md](DESIGN.md). [Security considerations](#security-considerations) lists what the formats rely on and what they do not provide.
 
@@ -42,6 +42,7 @@ k_es   = PRF(PRK, "pedx1/eseed",       empty, 64)
 k_r    = PRF(PRK, "pedx1/rhedge",      empty, 64)
 k_ae   = PRF(PRK, "pedx1/ae",          empty, 64)
 k_salt = PRF(PRK, "pedx1/anchor-salt", empty, 64)
+k_pr   = PRF(PRK, "pedx1/prover",      empty, 64)
 seed_X = PRF(PRK, "pedx1/xwing", u32(ek_version), 32)
 ```
 
@@ -64,7 +65,7 @@ nonce = random[16]
 rho   = random[64]
 r     = reduce64(rho XOR PRF(k_r, "pedx1/r",
             mint ‖ src ‖ u64(out_counter) ‖
-            SHA256(tag("pedx1/r-digest") ‖ dst ‖ u64(x) ‖ nonce), 64))
+            SHA256(tag("pedx1/r-digest") ‖ dst ‖ u64(x) ‖ nonce) ‖ rho, 64))
 C     = x*G + r*H
 eseed = PRF(k_es, "pedx1/eseed",
             nonce ‖ SHA256(tag("pedx1/eseed-digest") ‖ mint ‖ src ‖ dst ‖ u64(x) ‖ r ‖
@@ -84,7 +85,7 @@ The credit is `(C, ct, enc, nonce, a)`.
 - If `C` or `available_src − C` is the identity, the sender MUST discard the attempt and draw again before it computes `ct` ([S16](#s16-the-identity-point-in-a-range-proof-context)).
 - The sender MUST NOT use `eseed`, `ss` or `K` for anything else and SHOULD erase them, `rho` and `r` after use.
 
-`r` is hedged. With a working generator it is statistically close to uniform. With a failed generator it is still a secret, payment-specific value, because the PRF input covers the counter, the receiver and the amount.
+`r` is hedged, and `rho` enters it twice: under the XOR and in the PRF input. With a working generator `r` is a PRF output on a fresh input, masked with fresh randomness. With a failed generator, including one whose output an adversary chooses, `r` is a PRF output on an input that covers the counter, the receiver, the amount, `nonce` and `rho`. Two attempts get unrelated values of `r` unless all of these repeat, and then the credit repeats as a whole. Up to v0.2.0 the PRF input did not cover `rho`, and two attempts that differed only in `rho` had blindings with a known relation ([Versions](#versions)).
 
 `eseed` is hedged in the same way: it is a PRF output under `k_es` over `nonce` and a digest of the payment, `r` and the receiver's key. A repeated `nonce` with a different payment gives a different `ct`, and the same coins are never used under two encapsulation keys.
 
@@ -118,9 +119,32 @@ A       = SHA256(tag("pedx1/anchor") ‖ ctx ‖ u64(b) ‖ r_b ‖ salt)
 
 The program requires `expected_seq = anchor_seq`, then stores `ae`, `A` and `new_seq`. It does not check `ae` or `A`.
 
+It does check that the record was computed for the balance it stores. In TransferPq, `C_new` is the commitment `P` of the range-proof context, which the owner proved. ApplyPendingPq, WithdrawPq and every ProcessSealedChunk that accepts a record carry `exp_available`, the `C_new` for which the owner computed the record, and the program requires the new `available` to equal it (`AvailableMismatch`). A ProcessSealedChunk that only excludes writes no owner record and carries none of these fields. A sequence number does not identify a balance: a transaction that failed and its replacement carry the same `expected_seq`.
+
 To recover the balance, the owner reads `mint`, `account`, `incarnation`, `anchor_seq`, `available` and `ae` from the account, removes the mask, and MUST check that `r_b` is canonical and that the opening matches `available`. The owner SHOULD also check `A`.
 
 The mask depends on `C_new`. Two different balances written under the same `new_seq`, for example in a transaction that failed and its replacement, have different commitments and therefore unrelated masks. The context contains the incarnation, so an account created again at the same address under the same `IKM` does not repeat the masks and salts of its predecessor.
+
+## Range-proof prover
+
+TransferPq and WithdrawPq are preceded by a batched range proof that the native ZK ElGamal Proof Program verifies. Proof format, transcript and verifier are those of `solana-zk-sdk`. The prover is PedKEM's own. It follows the same protocol, but it takes its blinding scalars from a PRF and not from the system generator.
+
+`context[264]` is the context of the proof instruction: eight commitment slots and eight bit lengths, unused slots zero. Before the prover's first message the transcript absorbs this context, as the commitments (256 bytes) and the bit lengths (8 bytes), and then the range-proof domain separator and `n`, the sum of the bit lengths, as a little-endian `u64`. Both are determined by the context, so `d_pr` covers everything the transcript holds at that point. The proof is about the commitments `V_1 … V_m` in the first `m` slots, with openings `(v_j, γ_j)`.
+
+```text
+rho_pr = random[64]
+d_pr   = SHA256(tag("pedx1/prover-digest") ‖ context ‖
+                u64(v_1) ‖ γ_1 ‖ … ‖ u64(v_m) ‖ γ_m)
+s_i    = reduce64(PRF(k_pr, "pedx1/prover-scalar", d_pr ‖ rho_pr ‖ u32(i), 64))      i = 0, 1, 2, …
+```
+
+The prover uses `s_0, s_1, …` in this order: `a_blinding`; `s_L[0] … s_L[N−1]`; `s_R[0] … s_R[N−1]`; `s_blinding`; the blinding of `T_1`; the blinding of `T_2`. `N` is the sum of the bit lengths. That is `2N + 4` scalars: 260 for a transfer (`N = 128`) and 132 for a withdrawal (`N = 64`).
+
+- The prover MUST NOT take a blinding scalar from any other source.
+- The sender MUST draw `rho_pr` from a cryptographically secure generator, fresh for every proof, and SHOULD erase `rho_pr` and the scalars after use.
+- If a proof type absorbs more into its transcript before the prover's first message than `context`, `d_pr` MUST cover that as well.
+
+With a working generator the scalars are PRF outputs on a fresh input. With a failed generator they are PRF outputs on an input that covers the statement, the witness and `rho_pr`: the same scalars are never used for two statements or two witnesses, and a repeated input gives the same proof again.
 
 ## Hash log
 
@@ -177,22 +201,24 @@ Parking appends the record to the owner's parked log. The prototype has no instr
 
 ### Encoding
 
-The first byte is the discriminator; fields follow in table order. `C`, `a`, `A`, `ek_hash`, `exp_digest`, `prefix` are 32 bytes; `nonce` 16; `ae` and `enc` 40; `ct` 1120. `ek_version` is `u32`; amounts, counters and `src_inc` are `u64`.
+The first byte is the discriminator; fields follow in table order. `C`, `a`, `A`, `ek_hash`, `exp_digest`, `exp_available`, `prefix` are 32 bytes; `nonce` 16; `ae` and `enc` 40; `ct` 1120. `ek_version` is `u32`; amounts, counters and `src_inc` are `u64`.
 
 | Byte | Instruction | Fields |
 | --- | --- | --- |
 | 0 | InitAccount | `ek_hash ‖ ek_version ‖ max_pending` |
 | 1 | DepositPq | `d` |
 | 2 | TransferPq | `C ‖ ek_version ‖ src_inc ‖ ct ‖ enc ‖ nonce ‖ a ‖ ae ‖ A ‖ expected_seq` |
-| 3 | ApplyPendingPq | `exp_count ‖ exp_digest ‖ ae ‖ A ‖ expected_seq` |
+| 3 | ApplyPendingPq | `exp_count ‖ exp_digest ‖ exp_available ‖ ae ‖ A ‖ expected_seq` |
 | 4 | SealPending | empty |
-| 5 | ProcessSealedChunk | `prefix ‖ u8(m) ‖ bitmap ‖ entries ‖ ae ‖ A ‖ expected_seq` |
-| 6 | WithdrawPq | `w ‖ ae ‖ A ‖ expected_seq` |
+| 5 | ProcessSealedChunk | `prefix ‖ u8(m) ‖ bitmap ‖ entries ‖ [exp_available ‖ ae ‖ A ‖ expected_seq]` |
+| 6 | WithdrawPq | `w ‖ exp_available ‖ ae ‖ A ‖ expected_seq` |
 | 7 | SetMode | `u8(mode)` |
 
 TransferPq fields take 1,332 bytes; with the discriminator, 1,333.
 
 In ProcessSealedChunk, `m` is between 1 and 255. The bitmap takes `ceil(m/8)` bytes. Record `i` uses bit `i % 8` of byte `i / 8`, least significant bit first: 0 means accept, 1 means exclude. Unused bits MUST be 0. An accepted entry is `C ‖ meta` (64 bytes); an excluded entry is `C ‖ u8(kind) ‖ src ‖ u64(src_inc) ‖ rest` (105 bytes). Entries appear in log order.
+
+The bracketed tail of ProcessSealedChunk, 112 bytes, is present if and only if the chunk accepts at least one record. A chunk that only excludes ends with its entries. Any other length is rejected (`InvalidWire`).
 
 Instruction data that does not match these layouts exactly, including trailing bytes, is rejected with `InvalidWire`.
 
@@ -218,7 +244,7 @@ Every instruction except SetMode acts on a token account and requires the signat
 
 The program does not look at `ct`, `enc`, `nonce` or `a` beyond hashing them into the record.
 
-**ApplyPendingPq** requires `exp_count` and `exp_digest` to equal the pending log's `count` and `digest` (`PendingSnapshot`) and `expected_seq = anchor_seq`. It adds `pending.agg` to `available`, writes the owner record, and starts the next pending bucket with `bucket_seq + 1` and the matching genesis.
+**ApplyPendingPq** requires `exp_count` and `exp_digest` to equal the pending log's `count` and `digest` (`PendingSnapshot`) and `expected_seq = anchor_seq`. It adds `pending.agg` to `available`, requires the result to equal `exp_available` (`AvailableMismatch`), writes the owner record, and starts the next pending bucket with `bucket_seq + 1` and the matching genesis.
 
 **SealPending** requires the sealed bucket to be empty (`SealedOccupied`). It moves the pending log into the sealed bucket, sets `cursor = (sealed.digest, sealed.count)`, and starts the next pending bucket with `bucket_seq + 1`.
 
@@ -228,7 +254,7 @@ The program does not look at `ct`, `enc`, `nonce` or `a` beyond hashing them int
 2. `fold(prefix, entries) = cursor.target` (`ChunkDigest`);
 3. if `m = cursor.remaining`, `prefix` equals the genesis of the sealed bucket (`ChunkGenesis`).
 
-It then routes every excluded record as described under [Exclusions](#exclusions), subtracts all processed commitments from `sealed.agg`, and sets the cursor to `(prefix, remaining − m)`. If the chunk accepts at least one record, the program requires `expected_seq = anchor_seq`, adds the accepted commitments to `available` and writes the owner record. A chunk with only exclusions leaves `available`, `ae`, `A` and `anchor_seq` unchanged and ignores the owner fields. When `remaining` reaches 0, `sealed.agg` must be the identity (`SealedAggregate`), and the sealed bucket and cursor are cleared.
+It then routes every excluded record as described under [Exclusions](#exclusions), subtracts all processed commitments from `sealed.agg`, and sets the cursor to `(prefix, remaining − m)`. If the chunk accepts at least one record, the program requires `expected_seq = anchor_seq`, adds the accepted commitments to `available`, requires the result to equal `exp_available` (`AvailableMismatch`) and writes the owner record. A chunk with only exclusions has no tail and leaves `available`, `ae`, `A` and `anchor_seq` unchanged. When `remaining` reaches 0, `sealed.agg` must be the identity (`SealedAggregate`), and the sealed bucket and cursor are cleared.
 
 For an excluded Transfer, the account at `src` MUST be passed as a writable account (`MissingReturnSource`, `ReturnSourceReadOnly`). Excluding a Deposit fails with `DepositExclusion`, an unknown kind with `UnknownExclusionKind`.
 
@@ -238,7 +264,7 @@ A Transfer record whose `src` is the processing account itself cannot be created
 
 **SetMode** is signed by the mint configuration authority and sets the mode to the same or a higher value (`ModeRollback` otherwise).
 
-One behaviour of the prototype is worth knowing. On an empty pending log, SealPending and ApplyPendingPq still succeed and advance `bucket_seq`; ApplyPendingPq also rewrites the owner record.
+One behaviour of the prototype is worth knowing. On an empty pending log, SealPending and ApplyPendingPq still succeed and advance `bucket_seq`; ApplyPendingPq also rewrites the owner record, with `exp_available` equal to the unchanged `available`.
 
 ### S16: the identity point in a range-proof context
 
@@ -249,7 +275,7 @@ In a batched range-proof context of `solana-zk-sdk`, 32 zero bytes end the commi
 - If `P` is the identity, the withdrawal needs no proof instruction. This is sound under the discrete-log assumption: for any opening `available = b*G + r_b*H` that the owner can produce, `P` being the identity means `(b − w)*G + r_b*H = 0`, so either `b = w` and `r_b = 0`, or the opening reveals `log_G H`.
 - Otherwise the instruction immediately before WithdrawPq MUST be a native `VerifyBatchedRangeProofU64` whose context starts with the commitment `P` and the bit length `64`.
 
-Both branches store `P` as `available`, add `w` to the public balance and write the owner record.
+Both branches require `P = exp_available` (`AvailableMismatch`), store `P` as `available`, add `w` to the public balance and write the owner record. The field matters in the first branch: without it, a withdrawal that the owner built with a proof for another balance would pass when the stored balance happens to be `w*G`, and the record would describe the wrong balance.
 
 **TransferPq** rejects `C` and `available_src − C` equal to the identity. Before a client builds any batched range proof it MUST check every context commitment for the identity and, if it finds one, start again with fresh randomness before it computes `ct`. For a transfer of the whole balance (`x = b`), `available_src − C` is the identity exactly when `r = r_b`, which happens with probability about `2^-252` for a uniform `r`.
 
@@ -295,13 +321,14 @@ The owner address, mint address and public balance belong to the prototype's moc
 
 ## Client requirements
 
-The program checks range proofs, the hash log and sequence numbers. Everything about openings is checked by clients. A conforming client follows these rules.
+The program checks range proofs, the hash log, sequence numbers and the commitment of the new balance. Everything about openings is checked by clients. A conforming client follows these rules.
 
 **Sender**
 
 - MUST verify `SHA256(ek) = ek_hash` and use the receiver's current `ek_version`.
 - MUST set `src_inc` to the incarnation of the source account.
 - MUST follow the randomness and identity rules of [Credit](#sender).
+- MUST build its range proofs with the prover of [Range-proof prover](#range-proof-prover).
 - MUST be able to reopen every credit it has sent until the receiver has accepted it, because a returned credit comes back as `C` and `meta` only. It can keep `(x, r)`, or recompute them as the difference between the balance openings in its own owner records before and after the transfer.
 
 **Receiver**
@@ -312,7 +339,8 @@ The program checks range proofs, the hash log and sequence numbers. Everything a
 
 **Owner**
 
-- MUST compute `ae` and `A` for the balance that the instruction will produce, with `expected_seq` and `incarnation` read from the account.
+- MUST compute `ae` and `A` for the balance that the instruction will produce, with `expected_seq` and `incarnation` read from the account, and MUST set `exp_available` to the commitment of that balance. A ProcessSealedChunk that accepts no record produces no balance and MUST end with its entries.
+- MUST build the range proof of a withdrawal with the prover of [Range-proof prover](#range-proof-prover).
 - SHOULD verify the stored record after each write.
 
 A transfer is final for the sender only when the receiver has accepted the record. Until then the receiver can return it.
@@ -352,6 +380,7 @@ Protocol rejections return `InstructionError::Custom` with a [`PedxError`](pedx-
 | 6026 | `SelfTransfer` | the receiver of TransferPq is the source account |
 | 6027 | `MaxPendingRange` | `max_pending` of InitAccount is 0 or greater than 256 |
 | 6028 | `ZeroDeposit` | `d = 0` |
+| 6029 | `AvailableMismatch` | the new `available` differs from `exp_available` |
 
 Account and signer checks return runtime errors: `MissingRequiredSignature` (owner), `IncorrectProgramId` (account or mint not owned by the program, or wrong mint), `InvalidArgument` (account not writable), `InvalidAccountData` (wrong size or mode), `UninitializedAccount`, `AccountAlreadyInitialized`, `NotEnoughAccountKeys`. Native proof errors keep their own codes and instruction index.
 
@@ -403,7 +432,7 @@ This section states what the formats rely on. It is not a proof.
 
 **Goal.** An adversary who holds the whole ledger and later breaks discrete logarithms and X25519 does not learn transferred amounts or balances.
 
-**What hides the amount.** `C` and all sums of commitments are perfectly hiding for uniform `r`. `ct` relies on the IND-CCA security of ML-KEM-768; the X25519 half of X-Wing adds security against classical adversaries only. `enc` and `ae` rely on HKDF-SHA-512 as a PRF. The anchors rely on SHA-256 with a secret 256-bit input (`s_c`, `salt`), modelled as a random oracle. Deposit records have `r = 0` and are public, as are deposit and withdrawal amounts.
+**What hides the amount.** `C` and all sums of commitments are perfectly hiding for uniform `r`, and `r` is uniform if HKDF-SHA-512 is a PRF. `ct` relies on the IND-CCA security of ML-KEM-768; the X25519 half of X-Wing adds security against classical adversaries only. `enc` and `ae` rely on HKDF-SHA-512 as a PRF. The anchors rely on SHA-256 with a secret 256-bit input (`s_c`, `salt`), modelled as a random oracle. Deposit records have `r = 0` and are public, as are deposit and withdrawal amounts.
 
 **Chosen ciphertexts.** A receiver's decision to accept or return a credit is public, so the channel must withstand chosen ciphertexts. X-Wing is IND-CCA. `K` covers `mint`, `src`, `dst`, `C`, `ek_version`, `nonce`, `SHA256(ek)` and `SHA256(ct)`, and only the owner of `src` can submit a TransferPq from `src`; a third party that copies someone's `ct` into its own transfer derives a different `K`.
 
@@ -411,7 +440,9 @@ This section states what the formats rely on. It is not a proof.
 
 **Derandomized encapsulation.** PedKEM feeds X-Wing with coins from a PRF instead of the system generator. This follows the hedging idea of [RFC 8937](https://www.rfc-editor.org/rfc/rfc8937): the coins depend on a long-term secret and on fresh randomness, so they are sound if either holds. It departs from the guidance of FIPS 203, Section 6, and a module validated to FIPS 203 may not offer the interface. The `x-wing` and `ml-kem` crates expose it under a `hazmat` feature and have no independent audit.
 
-**Owner record.** The mask is a PRF output over `(mint, account, incarnation, new_seq, C_new)`. It repeats only for the same commitment, hence the same opening. There is no authentication tag: only the owner can write the record, and the reader checks the opening against `available`.
+**Failed generator.** `r`, `eseed` and the prover's scalars are PRF outputs over the payment or the statement and over everything the generator returned. If the generator repeats itself, or an adversary chooses its output, two attempts are unrelated unless all their inputs repeat. Then the attempt repeats bit for bit, which shows that the two amounts are equal; a sender without randomness cannot avoid that. `IKM` needs its entropy in every case. The prover is a port of the prover in `solana-zk-sdk` 7.0.1 that is maintained with the client; it has no independent audit. Its origin: the range-proof code of the SDK is based on the dalek-cryptography `bulletproofs` implementation (header of the module: "Copyright (c) 2018 Chain, Inc.", MIT licence); the SDK is under Apache-2.0; the port keeps both notices, in `NOTICE` and `LICENSES/`.
+
+**Owner record.** The mask is a PRF output over `(mint, account, incarnation, new_seq, C_new)`. It repeats only for the same commitment, hence the same opening. There is no authentication tag: only the owner can write the record, the program checks that it was computed for the stored `available`, and the reader checks the opening against `available`.
 
 **After a discrete-log break.** Commitments stop binding and range proofs stop being sound, so amounts stay hidden but tokens can be forged. The anchors `a` and `A` do not depend on discrete log; what a migration can build on them is discussed in [DESIGN.md](DESIGN.md#7-migration-and-q-day).
 
@@ -424,7 +455,15 @@ The protocol label `pedx1` is the same in every release. A release is identified
 | Tag | Formats |
 | --- | --- |
 | `v0.1.0` | the formats on which the devnet and mainnet measurements in [MEASUREMENTS.md](MEASUREMENTS.md) and the files in [`data`](data) were made |
-| `v0.2.0` | this document |
+| `v0.2.0` | the formats of that release |
+| `v0.3.0` | this document |
+
+v0.3.0 differs from v0.2.0 in these places. All but the second change bytes that clients and the program exchange or derive, so the two releases do not interoperate.
+
+- `r`: the PRF input also covers `rho`. Before, `r = reduce64(rho XOR m)` with an `m` that did not depend on `rho`. For two attempts with the same counter, receiver, amount and `nonce`, and with `rho` and its bitwise complement, `r₁ + r₂` was the constant `(2^512 − 1) mod ℓ`, so `C₁ + C₂` revealed `2x*G`.
+- Range proofs are built by the prover of [Range-proof prover](#range-proof-prover), with the new subkey `k_pr`. The proofs verify as before, and nothing on chain changes. Before, the blinding scalars came from the system generator of `solana-zk-sdk`.
+- ApplyPendingPq, WithdrawPq and a ProcessSealedChunk that accepts a record: the new field `exp_available`, checked by the program (`AvailableMismatch`).
+- A ProcessSealedChunk that only excludes ends with its entries. Before, it carried `ae ‖ A ‖ expected_seq`, 80 bytes that the program did not read.
 
 v0.2.0 differs from v0.1.0 in these places. The first five change bytes that clients and the program exchange or derive, so the two releases do not interoperate.
 
