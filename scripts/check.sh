@@ -115,7 +115,18 @@ case "${1:-}" in
     cu)
         trap 'du -sh target 2>/dev/null || true; du -sh target/build target/deploy 2>/dev/null || true; df -h .' EXIT
         build_sbf
-        cargo_pinned test --locked -p pedx-tests --no-fail-fast -- --ignored --nocapture --skip properties::
+        cargo_pinned test --locked -p pedx-tests --no-fail-fast -- --ignored --nocapture --skip properties:: --skip token_2022_baseline
+        ;;
+    token-2022-baseline)
+        program="$PWD/target/token-2022-baseline/spl_token_2022-11.1.0.so"
+        mkdir -p "$(dirname "$program")"
+        if [[ ! -f "$program" ]]; then
+            curl -fLsS --retry 3 \
+                'https://github.com/solana-program/token-2022/releases/download/program%40v11.1.0/spl_token_2022-11.1.0.so' \
+                -o "$program"
+        fi
+        PEDX_TOKEN_2022_PROGRAM="$program" cargo_pinned test --locked -p pedx-tests \
+            --test token_2022_baseline -- --ignored --nocapture
         ;;
     property-bundle)
         build_sbf
@@ -131,7 +142,7 @@ case "${1:-}" in
         cargo_pinned test --locked --release -p pedx-tests --test stage3a properties:: -- --ignored --nocapture
         ;;
     *)
-        echo "usage: bash scripts/check.sh {setup|native|quantum|negative|bench|cu|properties|property-bundle|devnet-build|fuzz-setup|fuzz}" >&2
+        echo "usage: bash scripts/check.sh {setup|native|quantum|negative|bench|cu|properties|property-bundle|token-2022-baseline|devnet-build|fuzz-setup|fuzz}" >&2
         exit 2
         ;;
 esac
