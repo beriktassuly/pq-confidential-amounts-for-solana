@@ -60,14 +60,12 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn run(
-        &mut self,
-        label: &str,
+    fn transaction(
+        &self,
         payer: &Keypair,
         others: &[&Keypair],
         instructions: &[Instruction],
-    ) {
-        self.svm.expire_blockhash();
+    ) -> VersionedTransaction {
         let config = v1::TransactionConfig {
             compute_unit_limit: Some(450_000),
             loaded_accounts_data_size_limit: Some(1_000_000),
@@ -82,7 +80,18 @@ impl Fixture {
         .unwrap();
         let mut signers = vec![payer];
         signers.extend_from_slice(others);
-        let tx = VersionedTransaction::try_new(VersionedMessage::V1(message), &signers).unwrap();
+        VersionedTransaction::try_new(VersionedMessage::V1(message), &signers).unwrap()
+    }
+
+    fn run(
+        &mut self,
+        label: &str,
+        payer: &Keypair,
+        others: &[&Keypair],
+        instructions: &[Instruction],
+    ) {
+        self.svm.expire_blockhash();
+        let tx = self.transaction(payer, others, instructions);
         let size = wincode::serialize(&tx).unwrap().len();
         let signatures = tx.signatures.len();
         let data: usize = instructions.iter().map(|ix| ix.data.len()).sum();
@@ -96,6 +105,56 @@ impl Fixture {
             "{label}\t{}\t{data}\t{size}\t{signatures}",
             meta.compute_units_consumed
         );
+        if label.ends_with("/inline/execute") {
+            self.print_inline_costs(label, payer, instructions, &meta);
+        }
+    }
+
+    fn print_inline_costs(
+        &self,
+        label: &str,
+        payer: &Keypair,
+        instructions: &[Instruction],
+        meta: &litesvm::types::TransactionMetadata,
+    ) {
+        let token_prefix = format!("Program {} consumed ", token_id());
+        let token_cu = meta
+            .logs
+            .iter()
+            .find_map(|line| {
+                line.strip_prefix(&token_prefix)?
+                    .split_once(" of ")?
+                    .0
+                    .parse::<u64>()
+                    .ok()
+            })
+            .expect("Token-2022 consumption log");
+        println!("{label}/Token-2022\t{token_cu} CU (runtime log)");
+
+        // The native proof program logs each proof name but omits "consumed"
+        // lines. Simulate the same proof instructions separately to measure
+        // their CU, then check the breakdown against the inline transaction.
+        let proof_instructions = &instructions[1..];
+        let proof_names: Vec<_> = meta
+            .logs
+            .iter()
+            .filter(|line| line.starts_with("Verify"))
+            .collect();
+        assert_eq!(proof_names.len(), proof_instructions.len());
+        let mut total = token_cu;
+        for (name, instruction) in proof_names.into_iter().zip(proof_instructions) {
+            assert_eq!(instruction.program_id, zk::id());
+            let transaction = self.transaction(payer, &[], std::slice::from_ref(instruction));
+            let simulated = self
+                .svm
+                .simulate_transaction(transaction)
+                .unwrap_or_else(|err| panic!("{label}/{name}: {err:#?}"));
+            assert!(simulated.meta.logs.contains(name));
+            let cu = simulated.meta.compute_units_consumed;
+            println!("{label}/{name}\t{cu} CU (isolated simulation)");
+            total += cu;
+        }
+        assert_eq!(total, meta.compute_units_consumed, "{label}: CU breakdown");
     }
 
     fn allocate(
@@ -449,9 +508,15 @@ fn flow(program: &[u8], context: bool) {
     fixture.withdraw(&receiver, context);
     let withdraw_transactions = fixture.transactions - before_withdraw;
     fixture.check_balance(&receiver, WITHDRAW, TRANSFER - WITHDRAW);
+    let account = fixture.svm.get_account(&receiver.token).unwrap();
+    let state = StateWithExtensions::<Account>::unpack(&account.data).unwrap();
+    let extension_len = state
+        .get_extension_bytes::<ConfidentialTransferAccount>()
+        .unwrap()
+        .len();
     println!(
-        "confidential_token_account_B={}",
-        fixture.svm.get_account(&receiver.token).unwrap().data.len()
+        "confidential_token_account_B={} confidential_transfer_extension_tlv_value_B={extension_len}",
+        account.data.len()
     );
     println!("transfer_transactions={transfer_transactions} withdraw_transactions={withdraw_transactions}");
 }
