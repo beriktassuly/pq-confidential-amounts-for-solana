@@ -53,3 +53,11 @@ client = [
     "dep:x-wing",
     "dep:zeroize",
 ]
+
+[[example]]
+name = "prover_timing"
+required-features = ["client"]
+
+[[test]]
+name = "domain_separation"
+required-features = ["client"]
