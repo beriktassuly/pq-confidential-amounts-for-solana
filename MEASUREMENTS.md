@@ -2,7 +2,7 @@
 
 Compute-unit (CU) and size figures are enforced by tests: `bash scripts/check.sh cu` fails if any of them differs from [`pedx-tests/baselines`](pedx-tests/baselines). Timings, fuzz and mutation counts and network results are outputs of the runs described in each section. H0 is a comparison with the Agave source.
 
-**Versions.** The devnet and mainnet measurements (H3, H4 and the mainnet probes) and all files in [`data`](data) were made on release v0.1.0. Release v0.2.0 changed the formats ([SPEC.md](SPEC.md#versions)); these runs were not repeated.
+**Versions.** The devnet and mainnet measurements (H3, H4 and the mainnet probes) and all files in [`data`](data) were made on release v0.1.0. Releases v0.2.0 and v0.3.0 changed the formats ([SPEC.md](SPEC.md#versions)); these runs were not repeated. The compute-unit and size figures are those of v0.3.0.
 
 **Environment.** Rust 1.97.1; LiteSVM 0.18.2 with the Agave 4.3.2 runtime; `cargo-build-sbf` 4.4.0, platform tools v1.57, SBPF v3. Transactions are v1 ([SIMD-0385](https://github.com/solana-foundation/solana-improvement-documents/blob/main/proposals/0385-transaction-v1.md)), serialized with `wincode`, one Ed25519 signature. Native proofs are verified by the real ZK ElGamal Proof Program inside LiteSVM; clients build real openings and X-Wing ciphertexts.
 
@@ -17,7 +17,7 @@ Refutation thresholds were fixed before measuring. Method changes made after dat
 | H2 | Proofs over bare commitments | a proof type fails | all work; identity not representable | Confirmed with limit (S16) |
 | H3 | Recovery from RPC history | any of 200 credits missing or a check fails | 200 of 200 on both RPCs at 61 h | Confirmed on devnet |
 | H4 | Send → finalized | median of lower bounds > 1 s; confirmed if median of upper bounds ≤ 1 s | public 615–929 ms; Helius 682–1,057 ms | Confirmed on public; undetermined on Helius |
-| H5 | Exclusions per chunk and cost | < 26 sources; > 1,646 / 3,200 CU per record | 27 sources; 884 / 2,554 CU | Confirmed |
+| H5 | Exclusions per chunk and cost | < 26 sources; > 1,646 / 3,200 CU per record | 27 sources; 875 / 2,589 CU | Confirmed |
 | H6 | X-Wing encaps + decaps | > 5 ms | 0.514 ms p50, 0.781 ms max native; 0.829 ms p50 WASM | Confirmed natively; WASM measured |
 | H7 | `ae` mask under `seq` reuse | any XOR match | 0 of 128 | Confirmed by regression test |
 
@@ -43,9 +43,9 @@ The signature substitution is computed, not executed. With it, 809 B of the 4,09
 
 Other candidate schemes fit less well. With an ML-DSA-44 signature (2,420 B) the same transaction would take 2,685 − 64 + 2,420 = 5,041 B, over the limit. Moving the 1,001 B range proof to a context-state account written by a separate transaction, as Token-2022 does, would bring it to about 4,070 B, just under the limit. An SLH-DSA-128s signature (7,856 B) exceeds the limit on its own. Neither case was measured.
 
-The native U128 proof is 1,001 B of data and 200,000 CU; the whole transfer costs 204,323 CU.
+The native U128 proof is 1,001 B of data and 200,000 CU; the whole transfer costs 204,317 CU.
 
-The estimates were made for v0.1.0, which had no `src_inc` field; v0.2.0 adds its 8 bytes. v0.1.0 measured 1,325 B of data, 2,677 B and 3,279 B for the two transactions, and 204,273 CU.
+The estimates were made for v0.1.0, which had no `src_inc` field; v0.2.0 adds its 8 bytes. v0.1.0 measured 1,325 B of data, 2,677 B and 3,279 B for the two transactions, and 204,273 CU. v0.2.0 measured 204,323 CU with the sizes of this section; v0.3.0 does not change the format of TransferPq, and the six units come from the changed program binary.
 
 ## H2: native proofs over bare Pedersen commitments
 
@@ -62,8 +62,8 @@ The estimates were made for v0.1.0, which had no `src_inc` field; v0.2.0 adds it
 
 | S16 path | CU |
 | --- | ---: |
-| full withdrawal, identity remainder, no proof | 3,846 |
-| partial withdrawal with U64 | 115,449 (111,000 native) |
+| full withdrawal, identity remainder, no proof | 3,861 |
+| partial withdrawal with U64 | 115,466 (111,000 native) |
 
 Tests check the specific error code for each rejection: a full withdrawal with a non-zero opening and no proof, and a partial withdrawal without a proof (both `RangeProofUnavailable`); a zero withdrawal (`ZeroWithdraw`); a transfer with identity `C` (`IdentityCredit`). A client test forces `x = b`, `r = r_b` on the first attempt and checks that a fresh nonce yields an openable credit. The program-side rejection of an identity remainder in TransferPq (`IdentityRemainder`) is tested with a credit equal to the whole balance.
 
@@ -133,17 +133,20 @@ The probes fetch blocks and transactions by slot. They do not test `getSignature
 
 | | Estimate | Measured |
 | --- | ---: | ---: |
-| sources per ProcessSealedChunk | 26–34 | 27 (4,093 B); 28 take 4,231 B |
-| sources per Seal + Process | ≥ 25 | 26 (3,963 B); 27 take 4,101 B |
-| marginal cost, accepted record | 823 CU | 884.1 CU |
-| marginal cost, excluded record with return | ≈1,600 CU | 2,554.1 CU |
-| sender transactions per receiver transaction | ≥ 25:1 | 26:1 with Seal, 27:1 with sealed ready |
+| sources per ProcessSealedChunk | 26–34 | 27 (4,013 B); 28 take 4,151 B |
+| sources per Seal + Process | ≥ 25 | 27 (4,021 B); 28 take 4,159 B |
+| 26 excluded records and one accepted | — | 4,051 B; 4,059 B with Seal |
+| marginal cost, accepted record | 823 CU | 875.1 CU |
+| marginal cost, excluded record with return | ≈1,600 CU | 2,589.1 CU |
+| sender transactions per receiver transaction | ≥ 25:1 | 27:1, with or without Seal |
 
-Capacity is measured with a different source account for every record, the worst case for transaction size. The test asserts the source bound of the summary, at least 26 sources with and without Seal, and the cost bounds of the summary. The measured 27 and 26 are pinned by the baseline file.
+Capacity is measured with a different source account for every record, the worst case for transaction size. The test asserts 27 sources with and without Seal, that 28 exceed the limit in both cases, that the chunk of 26 excluded records and one accepted record fits, and the cost bounds of the summary. The sizes for 27 sources are pinned by the baseline file; the sizes for 28 and for the mixed chunk are printed by the test.
 
-Marginal cost is `(CU(27) − CU(1)) / 26`: accepts 2,886 → 25,872 CU, returns 3,893 → 70,299 CU. Two TransferPq with their U128 proofs need 4,652 B of instruction data, so each credit is one sender transaction.
+A chunk that only excludes carries no owner record ([SPEC.md](SPEC.md#encoding)), which makes it 80 B shorter than in v0.2.0. That is why Seal and Process now hold 27 sources together; v0.2.0 held 26.
 
-**Why exclusion costs more than estimated.** SBF trace difference between 27 and 1 excluded records with separate live sources. The breakdown was taken on an earlier build (ELF SHA-256 `23811d9434a37deeb0ae107385c09248b52295b2ee1aa0fb6519aee3afebd677`), on which the two transactions cost 3,892 and 70,272 CU, one CU per excluded record less than the current baselines. [`scripts/profile-chunk.py`](scripts/profile-chunk.py) is tied to that build: it hard-codes its program counters and totals, and the traces are not in the repository.
+Marginal cost is `(CU(27) − CU(1)) / 26`: accepts 2,909 → 25,661 CU, returns 3,957 → 71,273 CU. The averages over the chunk of 27 are 950.4 and 2,639.7 CU. Two TransferPq with their U128 proofs need 4,652 B of instruction data, so each credit is one sender transaction.
+
+**Why exclusion costs more than estimated.** SBF trace difference between 27 and 1 excluded records with separate live sources. The breakdown was taken on an earlier build (ELF SHA-256 `23811d9434a37deeb0ae107385c09248b52295b2ee1aa0fb6519aee3afebd677`), on which the two transactions cost 3,892 and 70,272 CU. The current baselines are 3,957 and 71,273 CU, about 36 CU per excluded record more; the breakdown was not repeated, so the table shows where the cost goes and its total is not the current figure. [`scripts/profile-chunk.py`](scripts/profile-chunk.py) is tied to that build: it hard-codes its program counters and totals, and the traces are not in the repository.
 
 | Category | CU per extra record |
 | --- | ---: |
@@ -192,6 +195,29 @@ Each weakened variant exists only under a test feature; `bash scripts/check.sh n
 
 Additional checks reject a credit after replacing the commitment, the receiver, or flipping one bit of `ct`, `enc`, nonce or anchor.
 
+Three tests are new in v0.3.0 and have no weakened variant. The blindings for `rho` and its bitwise complement do not sum to `(2^512 − 1) mod ℓ`; with `rho` used only as a mask they would, so the test would fail on the v0.2.0 derivation; it was not run there. A wrong `exp_available` is rejected with `AvailableMismatch` (6029) in ApplyPendingPq, ProcessSealedChunk and WithdrawPq, with the account unchanged byte for byte; one case is an Apply built for the wrong one of two withdrawals with the same sequence number, another a full withdrawal sent with a proof for another balance.
+
+## Hedged range prover
+
+The client builds range proofs with its own prover, a port of the prover of `solana-zk-sdk` 7.0.1 in which every blinding scalar comes from a PRF ([SPEC.md](SPEC.md#range-proof-prover)). The program binary does not contain it: the compute-unit baselines and the binary (47,216 B) are the same before and after the port.
+
+- A U128 proof of the port verifies with the SDK verifier, and the LiteSVM tests run with proofs of the port, which the native program accepts.
+- A U64 proof is the same byte for byte for the same statement, witness, key and `rho_pr`, and differs when any of them changes.
+- The prover draws 64 bytes of `rho_pr` from the system generator and nothing else; the number of derived scalars, `2N + 4`, is checked in the code.
+
+**Time to build a proof.** Three runs of `bash scripts/check.sh bench` at `11a483d` in GitHub Codespaces (AMD EPYC 7763, release build, `solana-zk-sdk` 7.0.1). Each run used 10 warm-up proofs per prover and proof type, then 200 adjacent pairs per proof type, alternating which prover ran first. U64 uses one 64-bit range; U128 uses two 64-bit ranges. The last column is the median of the 200 per-pair PedKEM/SDK ratios.
+
+| Run | Proof | PedKEM median (ms) | SDK median (ms) | Median paired PedKEM/SDK |
+| --- | --- | ---: | ---: | ---: |
+| 1 | U64 | 12.562 | 12.157 | 1.0337× (+3.37%) |
+| 1 | U128 | 24.669 | 23.784 | 1.0370× (+3.70%) |
+| 2 | U64 | 12.376 | 12.217 | 1.0135× (+1.35%) |
+| 2 | U128 | 24.567 | 23.762 | 1.0333× (+3.33%) |
+| 3 | U64 | 12.265 | 13.613 | 0.9005× (−9.95%) |
+| 3 | U128 | 23.941 | 26.289 | 0.9101× (−8.99%) |
+
+The paired ratios crossed 1.0 in both proof sizes across the three runs on the shared host.
+
 ## Discrete-log disclosure model
 
 `bash scripts/check.sh quantum`. The model replaces `H` by `19·G`, so that an oracle can return the discrete logarithm of every commitment in a transcript. A transcript holds two credits and the two owner records that follow them, for one of the two amount sequences `[11, 29]` and `[17, 23]`.
@@ -212,9 +238,9 @@ A mask is the evaluation of a secret random polynomial of degree `d` over a prim
 
 - **X-Wing:** `x-wing` 0.1.1 matches all three draft-11 KATs (KeyGen, EncapsulateDerand, Decapsulate) on full `ek`, `ct`, `ss`.
 - **ML-KEM:** `ml-kem` 0.3.4 (final FIPS 203) passes three NIST ACVP KeyGen and three Encapsulation vectors, each with Decapsulation of the same ciphertext.
-- **PedKEM regression:** `pedx-protocol.txt` fixes every derived value (PRK, subkeys, `seed_X`, `ek`, `r`, `C`, `ct`, `ss`, `K`, `enc`, anchors, metas, genesis, digests, aggregate, `ae`, salt, `A`).
+- **PedKEM regression:** `pedx-protocol.txt` fixes every derived value (PRK, subkeys, `seed_X`, `ek`, `r`, `C`, `ct`, `ss`, `K`, `enc`, anchors, metas, genesis, digests, aggregate, `ae`, salt, `A`, and for the prover `d_pr`, the scalars `s_0`, `s_1`, `s_131` and the SHA-256 of a U64 proof).
 
-- **Independent implementation:** [`scripts/verify-spec.py`](scripts/verify-spec.py), written from SPEC.md alone in Python, reproduces all 32 values of `pedx-protocol.txt` and the three X-Wing KATs (36 checks). It computes the ciphertext with its own ML-KEM-768 encapsulation. The expected values of v0.2.0 were written by this script, not by the Rust code, so the Rust vector test is a check of one implementation against the other.
+- **Independent implementation:** [`scripts/verify-spec.py`](scripts/verify-spec.py), written from SPEC.md alone in Python, reproduces 37 of the 38 values of `pedx-protocol.txt` and the three X-Wing KATs (41 checks). It computes the ciphertext with its own ML-KEM-768 encapsulation and derives `k_pr`, `d_pr` and the prover's scalars itself. These 37 expected values were written by this script, not by the Rust code, so for them the Rust vector test is a check of one implementation against the other. The 38th value, the SHA-256 of a U64 proof, is different: there is no prover in Python, the script copies the value from the file, and only the Rust test checks it against a value that the Rust code wrote. It pins the proof bytes against change and is not an independent check.
 
 Neither KEM crate has an independent audit. Sources of vendored vectors: [`pedx-core/vectors`](pedx-core/vectors/README.md).
 
@@ -224,30 +250,32 @@ Whole signed transaction, including the native proof or Seal where present. Data
 
 | Path | CU | Data, B | v1, B |
 | --- | ---: | ---: | ---: |
-| InitAccount | 1,581 | 45 | 294 |
-| DepositPq | 4,258 | 9 | 258 |
-| TransferPq + U128 | 204,323 | 1,333 | 2,685 |
-| ApplyPendingPq | 1,757 | 121 | 370 |
-| SealPending | 1,097 | 1 | 250 |
-| Process, 1 accept | 2,886 | 179 | 428 |
-| Process, 27 accepts | 25,872 | 1,846 | 2,095 |
-| Process, mixed chunk | 5,265 | 284 | 566 |
-| Process, 1 return to live source | 3,893 | 220 | 502 |
-| Process, 27 returns to live sources | 70,299 | 2,953 | 4,093 |
-| Seal + Process, 26 returns | 68,844 | 2,848 | 3,963 |
-| Process, parked: source closed | 3,622 | 220 | 502 |
-| Process, parked: source recreated | 3,696 | 220 | 502 |
-| Process, parked: Return excluded | 3,378 | 220 | 469 |
-| Process, Deposit exclusion rejected | 1,870 | 220 | 469 |
-| WithdrawPq + U64 | 115,449 | 89 | 1,344 |
-| WithdrawPq, identity remainder | 3,846 | 89 | 338 |
-| SetMode | 593 | 2 | 218 |
+| InitAccount | 1,578 | 45 | 294 |
+| DepositPq | 4,254 | 9 | 258 |
+| TransferPq + U128 | 204,317 | 1,333 | 2,685 |
+| ApplyPendingPq | 1,763 | 153 | 402 |
+| SealPending | 1,094 | 1 | 250 |
+| Process, 1 accept | 2,909 | 211 | 460 |
+| Process, 27 accepts | 25,661 | 1,878 | 2,127 |
+| Process, mixed chunk | 5,383 | 316 | 598 |
+| Process, 1 return to live source | 3,957 | 140 | 422 |
+| Process, 27 returns to live sources | 71,273 | 2,873 | 4,013 |
+| Seal + Process, 27 returns | 72,367 | 2,873 | 4,021 |
+| Process, parked: source closed | 3,693 | 140 | 422 |
+| Process, parked: source recreated | 3,765 | 140 | 422 |
+| Process, parked: Return excluded | 3,428 | 140 | 389 |
+| Process, Deposit exclusion rejected | 2,620 | 140 | 389 |
+| WithdrawPq + U64 | 115,466 | 121 | 1,376 |
+| WithdrawPq, identity remainder | 3,861 | 121 | 370 |
+| SetMode | 589 | 2 | 218 |
+
+The row "Process, 27 accepts" has the label `process_accept_max` in the baseline file.
 
 ## Test strength
 
 Mutation testing and the 10,000-sequence state-machine run below were repeated on v0.2.0. The 300 s fuzzing run was last done on v0.1.0; on v0.2.0, CI fuzzes for 20 s on every change.
 
-- **Exact failure causes.** Every negative test checks the instruction index and the specific `PedxError` code. For example, a chunk that does not fold to the cursor gives `ChunkDigest` (6016); an excluded Transfer whose source is missing or read-only gives `MissingReturnSource` (6018) or `ReturnSourceReadOnly` (6019). Codes 6000–6028 are checked for stability and uniqueness.
+- **Exact failure causes.** Every negative test checks the instruction index and the specific `PedxError` code. For example, a chunk that does not fold to the cursor gives `ChunkDigest` (6016); an excluded Transfer whose source is missing or read-only gives `MissingReturnSource` (6018) or `ReturnSourceReadOnly` (6019). Codes 6000–6029 are checked for stability and uniqueness.
 - **Mutation testing** (`cargo-mutants` 27.1.0, weekly). Three suites: the wire parser and error codes, the host-tested program functions, and `transfer_pq` and `withdraw_pq` replaced as whole functions. On v0.2.0: 173 mutants, 165 caught, 8 unviable, 0 survived ([run](https://github.com/beriktassuly/pq-confidential-amounts-for-solana/actions/runs/47690915973)); on v0.1.0: 171, 163, 8, 0. Unviable mutants do not compile (e.g. `RefMut` constructors, `Default` on parser outputs, `std` in a `no_std` crate).
 - **State machine** (proptest, SBF in LiteSVM, three owners): 10,000 sequences of 19–48 steps in 10 weekly shards; on v0.2.0 in [this run](https://github.com/beriktassuly/pq-confidential-amounts-for-solana/actions/runs/47690919585). Inputs include garbage `ct`/`enc`, changed records, reordered records and prefixes, and replays of signed transactions (`AlreadyProcessed`). After every step: transition status, public balances, openings of all aggregates, sums, cursor, digests, counters, owner `ae` and anchors.
 - **Host tests:** 400 random buckets peeled by random chunks from the end; value leaving sealed appears exactly once in `available`, parked, or the sender's pending.
