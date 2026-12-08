@@ -235,12 +235,10 @@ seed_X = PRF(prk, "pedx1/xwing", u32(version), 32); check("seed_X", seed_X)
 _, _, pk_m, pk_x = xwing_keys(seed_X); ek = pk_m + pk_x; check("ek", ek)
 ek_hash = sha256(ek); check("ek_hash", ek_hash)
 
-r_digest = sha256(tag("pedx1/r-digest"), dst, u64(x), nonce)
-r_int = int.from_bytes(xor(rho, PRF(k_r, "pedx1/r", mint + src + u64(out_counter) + r_digest + rho, 64)), "little") % L
+r_int = int.from_bytes(xor(rho, PRF(k_r, "pedx1/r", mint + src + u64(out_counter) + dst + u64(x) + nonce + rho, 64)), "little") % L
 r = r_int.to_bytes(32, "little"); check("r", r)
 C = commit(x, r_int); check("C", C)
-eseed_digest = sha256(tag("pedx1/eseed-digest"), mint, src, dst, u64(x), r, ek_hash, u32(version))
-eseed = PRF(k_es, "pedx1/eseed", nonce + eseed_digest, 64); check("eseed", eseed)
+eseed = PRF(k_es, "pedx1/eseed", nonce + mint + src + dst + u64(x) + r + ek_hash + u32(version), 64); check("eseed", eseed)
 ss, ct = xwing_encaps_derand(ek, eseed); check("ct", ct); check("ss", ss)
 results.append(("ct decapsulates to ss", xwing_decaps(seed_X, ct) == ss))
 info = mint + src + dst + C + u32(version) + nonce + ek_hash + sha256(ct)
@@ -271,11 +269,10 @@ check("A", sha256(tag("pedx1/anchor"), ctx, u64(x), r, salt))
 
 # A single U64 range for the commitment to amount 42 with opening 7.
 prover_context = commit(42, 7) + bytes(7 * 32) + bytes([64]) + bytes(7)
-d_pr = sha256(tag("pedx1/prover-digest"), prover_context, u64(42), (7).to_bytes(32, "little"))
-check("d_pr", d_pr)
+prover_statement = prover_context + u64(42) + (7).to_bytes(32, "little")
 rho_pr = bytes([0x63]) * 64
 for i in (0, 1, 131):
-    wide = PRF(k_pr, "pedx1/prover-scalar", d_pr + rho_pr + u32(i), 64)
+    wide = PRF(k_pr, "pedx1/prover-scalar", prover_statement + rho_pr + u32(i), 64)
     check(f"s_{i}", (int.from_bytes(wide, "little") % L).to_bytes(32, "little"))
 
 # Preserve the proof hash checked by the Rust vector test.

@@ -63,15 +63,17 @@ fn u64_proof_binds_statement_witness_key_and_entropy() {
         assert_ne!(bytes_of(&base.proof), bytes_of(&proof.proof));
     }
 
-    let digest = prover_digest(cast_ref(&base.context), &entries);
+    let statement = prover_statement(cast_ref(&base.context), &entries);
     let statement_context = proof_context(&changed_statement, 64).unwrap();
-    let changed_statement_digest = prover_digest(cast_ref(&statement_context), &entries);
+    let changed_statement_statement = prover_statement(cast_ref(&statement_context), &entries);
     // Hold the context fixed to exercise the witness component in isolation.
-    let changed_witness_digest = prover_digest(cast_ref(&base.context), &changed_witness);
-    let mut source = ScalarSource::new(keys.prover_key(), &digest, &zero);
-    let mut public_changed = ScalarSource::new(keys.prover_key(), &changed_statement_digest, &zero);
-    let mut witness_changed = ScalarSource::new(keys.prover_key(), &changed_witness_digest, &zero);
-    let mut key_changed = ScalarSource::new(other_keys.prover_key(), &digest, &zero);
+    let changed_witness_statement = prover_statement(cast_ref(&base.context), &changed_witness);
+    let mut source = ScalarSource::new(keys.prover_key(), &statement, &zero);
+    let mut public_changed =
+        ScalarSource::new(keys.prover_key(), &changed_statement_statement, &zero);
+    let mut witness_changed =
+        ScalarSource::new(keys.prover_key(), &changed_witness_statement, &zero);
+    let mut key_changed = ScalarSource::new(other_keys.prover_key(), &statement, &zero);
     for _ in 0..132 {
         let scalar = source.next();
         assert_ne!(*scalar, *public_changed.next());

@@ -1,8 +1,8 @@
 # PedKEM protocol specification
 
-Prototype, protocol label `pedx1`, release v0.3.0. PedKEM is the construction; `pedx` is its code name in crates, labels and identifiers, and the KEM is X-Wing throughout.
+Prototype, protocol label `pedx1`, release v0.3.1. PedKEM is the construction; `pedx` is its code name in crates, labels and identifiers, and the KEM is X-Wing throughout.
 
-Releases are told apart by their git tags, not by the label. The formats of v0.3.0 are not compatible with those of earlier releases; [Versions](#versions) lists the differences.
+Releases are told apart by their git tags, not by the label. The instructions and accounts of v0.3.1 are those of v0.3.0, which are not compatible with those of earlier releases; [Versions](#versions) lists the differences.
 
 This document specifies what the code in this repository does: key derivation, the credit sent with a transfer, the owner's balance record, the range-proof prover, the hash log, the instructions and the account layout. Where this text and the code disagree, one of them has a bug; please report it.
 
@@ -50,7 +50,7 @@ seed_X = PRF(PRK, "pedx1/xwing", u32(ek_version), 32)
 
 `seed_X` depends on `IKM` and `ek_version` only. Accounts that share both share the X-Wing key pair and the same `ek_hash`.
 
-The account stores `ek_hash` and `ek_version`. `ek_version` is set by InitAccount and never changes: key rotation is not implemented. How a sender obtains `ek` is not specified. A sender MUST check `SHA256(ek) = ek_hash` against the receiver's account before use.
+The account stores `ek_hash` and `ek_version`. `ek_version` is set by InitAccount and never changes: key rotation is not implemented. How a sender obtains `ek` is not specified. A sender MUST check `SHA256(ek) = ek_hash` against the receiver's account before use. The client library makes this check itself: it computes `SHA256(ek_dst)`, compares it with the `ek_hash` that the caller read from the receiver's account, and returns an error before it draws any randomness or encapsulates if the two differ.
 
 ## Credit
 
@@ -63,13 +63,9 @@ Inputs: `mint`, `src`, `dst`; the amount `x` as `u64`; `out_counter` and `availa
 ```text
 nonce = random[16]
 rho   = random[64]
-r     = reduce64(rho XOR PRF(k_r, "pedx1/r",
-            mint ‖ src ‖ u64(out_counter) ‖
-            SHA256(tag("pedx1/r-digest") ‖ dst ‖ u64(x) ‖ nonce) ‖ rho, 64))
+r     = reduce64(rho XOR PRF(k_r, "pedx1/r", mint ‖ src ‖ u64(out_counter) ‖ dst ‖ u64(x) ‖ nonce ‖ rho, 64))
 C     = x*G + r*H
-eseed = PRF(k_es, "pedx1/eseed",
-            nonce ‖ SHA256(tag("pedx1/eseed-digest") ‖ mint ‖ src ‖ dst ‖ u64(x) ‖ r ‖
-                           ek_hash_dst ‖ u32(ek_version_dst)), 64)
+eseed = PRF(k_es, "pedx1/eseed", nonce ‖ mint ‖ src ‖ dst ‖ u64(x) ‖ r ‖ ek_hash_dst ‖ u32(ek_version_dst), 64)
 (ss[32], ct[1120]) = XWing.EncapsulateDerand(ek_dst, eseed)
 K[72] = HKDF-SHA512(salt = "pedx1/chan", IKM = ss,
             info = mint ‖ src ‖ dst ‖ C ‖ u32(ek_version_dst) ‖ nonce ‖
@@ -85,9 +81,9 @@ The credit is `(C, ct, enc, nonce, a)`.
 - If `C` or `available_src − C` is the identity, the sender MUST discard the attempt and draw again before it computes `ct` ([S16](#s16-the-identity-point-in-a-range-proof-context)).
 - The sender MUST NOT use `eseed`, `ss` or `K` for anything else and SHOULD erase them, `rho` and `r` after use.
 
-`r` is hedged, and `rho` enters it twice: under the XOR and in the PRF input. With a working generator `r` is a PRF output on a fresh input, masked with fresh randomness. With a failed generator, including one whose output an adversary chooses, `r` is a PRF output on an input that covers the counter, the receiver, the amount, `nonce` and `rho`. Two attempts get unrelated values of `r` unless all of these repeat, and then the credit repeats as a whole. Up to v0.2.0 the PRF input did not cover `rho`, and two attempts that differed only in `rho` had blindings with a known relation ([Versions](#versions)).
+`r` is hedged, and `rho` enters it twice: under the XOR and in the PRF input. With a working generator `r` is a PRF output on a fresh input, masked with fresh randomness. With a failed generator, including one whose output an adversary chooses, `r` is a PRF output on an input that covers the counter, the receiver, the amount, `nonce` and `rho`. These enter the PRF directly as fixed-width fields, so two attempts that differ in any of them evaluate the PRF on different inputs and get unrelated values of `r`. If all of them repeat, the credit repeats as a whole. Up to v0.2.0 the PRF input did not cover `rho`, and two attempts that differed only in `rho` had blindings with a known relation; up to v0.3.0 the receiver, the amount and `nonce` entered through an inner SHA-256 digest ([Versions](#versions)).
 
-`eseed` is hedged in the same way: it is a PRF output under `k_es` over `nonce` and a digest of the payment, `r` and the receiver's key. A repeated `nonce` with a different payment gives a different `ct`, and the same coins are never used under two encapsulation keys.
+`eseed` is hedged in the same way: it is a PRF output under `k_es` over `nonce`, the payment, `r` and the receiver's key, all as fixed-width fields. A repeated `nonce` with a different payment gives a different `ct`, and the same coins are never used under two encapsulation keys.
 
 ### Receiver
 
@@ -129,22 +125,20 @@ The mask depends on `C_new`. Two different balances written under the same `new_
 
 TransferPq, and WithdrawPq unless its remainder is the identity ([S16](#s16-the-identity-point-in-a-range-proof-context)), are preceded by a batched range proof that the native ZK ElGamal Proof Program verifies. Proof format, transcript and verifier are those of `solana-zk-sdk`. The prover is PedKEM's own. It follows the same protocol, but it takes its blinding scalars from a PRF and not from the system generator.
 
-`context[264]` is the context of the proof instruction: eight commitment slots and eight bit lengths, unused slots zero. Before the prover's first message the transcript absorbs this context, as the commitments (256 bytes) and the bit lengths (8 bytes), and then the range-proof domain separator and `n`, the sum of the bit lengths, as a little-endian `u64`. Both are determined by the context, so `d_pr` covers everything the transcript holds at that point. The proof is about the commitments `V_1 … V_m` in the first `m` slots, with openings `(v_j, γ_j)`.
+`context[264]` is the context of the proof instruction: eight commitment slots and eight bit lengths, unused slots zero. Before the prover's first message the transcript absorbs this context, as the commitments (256 bytes) and the bit lengths (8 bytes), and then the range-proof domain separator and `n`, the sum of the bit lengths, as a little-endian `u64`. Both are determined by the context, so the PRF input below covers everything the transcript holds at that point. The proof is about the commitments `V_1 … V_m` in the first `m` slots, with openings `(v_j, γ_j)`.
 
 ```text
 rho_pr = random[64]
-d_pr   = SHA256(tag("pedx1/prover-digest") ‖ context ‖
-                u64(v_1) ‖ γ_1 ‖ … ‖ u64(v_m) ‖ γ_m)
-s_i    = reduce64(PRF(k_pr, "pedx1/prover-scalar", d_pr ‖ rho_pr ‖ u32(i), 64))      i = 0, 1, 2, …
+s_i  = reduce64(PRF(k_pr, "pedx1/prover-scalar", context ‖ u64(v_1) ‖ γ_1 ‖ … ‖ u64(v_m) ‖ γ_m ‖ rho_pr ‖ u32(i), 64))
 ```
 
 The prover uses `s_0, s_1, …` in this order: `a_blinding`; `s_L[0] … s_L[N−1]`; `s_R[0] … s_R[N−1]`; `s_blinding`; the blinding of `T_1`; the blinding of `T_2`. `N` is the sum of the bit lengths. That is `2N + 4` scalars: 260 for a transfer (`N = 128`) and 132 for a withdrawal (`N = 64`).
 
 - The prover MUST NOT take a blinding scalar from any other source.
 - The sender MUST draw `rho_pr` from a cryptographically secure generator, fresh for every proof, and SHOULD erase `rho_pr` and the scalars after use.
-- If a proof type absorbs more into its transcript before the prover's first message than `context`, `d_pr` MUST cover that as well.
+- If a proof type absorbs more into its transcript before the prover's first message than `context`, the PRF input MUST cover that as well.
 
-With a working generator the scalars are PRF outputs on a fresh input. With a failed generator they are PRF outputs on an input that covers the statement, the witness and `rho_pr`: the same scalars are never used for two statements or two witnesses, and a repeated input gives the same proof again.
+With a working generator the scalars are PRF outputs on a fresh input. With a failed generator they are PRF outputs on an input that covers the statement, the witness and `rho_pr`, as fixed-width fields with no digest in between: the same scalars are never used for two statements or two witnesses, and a repeated input gives the same proof again.
 
 ## Hash log
 
@@ -440,7 +434,7 @@ This section states what the formats rely on. It is not a proof.
 
 **Derandomized encapsulation.** PedKEM feeds X-Wing with coins from a PRF instead of the system generator. This follows the hedging idea of [RFC 8937](https://www.rfc-editor.org/rfc/rfc8937): the coins depend on a long-term secret and on fresh randomness, so they are sound if either holds. It departs from the guidance of FIPS 203, Section 6, and a module validated to FIPS 203 may not offer the interface. The `x-wing` and `ml-kem` crates expose it under a `hazmat` feature and have no independent audit.
 
-**Failed generator.** `r`, `eseed` and the prover's scalars are PRF outputs over the payment or the statement and over everything the generator returned. If the generator repeats itself, or an adversary chooses its output, two attempts are unrelated unless all their inputs repeat. Then the attempt repeats bit for bit, which shows that the two amounts are equal; a sender without randomness cannot avoid that. `IKM` needs its entropy in every case. The prover is a port of the prover in `solana-zk-sdk` 7.0.1 that is maintained with the client; it has no independent audit. Its origin: the range-proof code of the SDK is based on the dalek-cryptography `bulletproofs` implementation (header of the module: "Copyright (c) 2018 Chain, Inc.", MIT licence); the SDK is under Apache-2.0. `NOTICE` points to both licence texts: Apache-2.0 in `LICENSE`, MIT in `LICENSES/MIT-bulletproofs.txt`.
+**Failed generator.** `r`, `eseed` and the prover's scalars are PRF outputs over the payment or the statement and over everything the generator returned, taken directly as fixed-width fields. If the generator repeats itself, or an adversary chooses its output, two attempts are unrelated unless all their inputs repeat. Then the attempt repeats bit for bit, which shows that the two amounts are equal; a sender without randomness cannot avoid that. `IKM` needs its entropy in every case. The prover is a port of the prover in `solana-zk-sdk` 7.0.1 that is maintained with the client; it has no independent audit. Its origin: the range-proof code of the SDK is based on the dalek-cryptography `bulletproofs` implementation (header of the module: "Copyright (c) 2018 Chain, Inc.", MIT licence); the SDK is under Apache-2.0. `NOTICE` points to both licence texts: Apache-2.0 in `LICENSE`, MIT in `LICENSES/MIT-bulletproofs.txt`.
 
 **Owner record.** The mask is a PRF output over `(mint, account, incarnation, new_seq, C_new)`. It repeats only for the same commitment, hence the same opening. There is no authentication tag: only the owner can write the record, the program checks that it was computed for the stored `available`, and the reader checks the opening against `available`.
 
@@ -456,7 +450,15 @@ The protocol label `pedx1` is the same in every release. A release is identified
 | --- | --- |
 | `v0.1.0` | the formats on which the devnet and mainnet measurements in [MEASUREMENTS.md](MEASUREMENTS.md) and the files in [`data`](data) were made |
 | `v0.2.0` | the formats of that release |
-| `v0.3.0` | this document |
+| `v0.3.0` | the formats of that release |
+| `v0.3.1` | this document |
+
+v0.3.1 differs from v0.3.0 only in the client. The program is the same, and so are the instructions, the accounts and every value that the program or a receiver checks: credits and owner records built by either release open with the other, and proofs from either verify. What changes is what a sender derives from given inputs, so the two releases give different test vectors.
+
+- `r`, `eseed` and the prover's scalars: the PRFs take their inputs directly. Before, `r` covered `SHA256(tag("pedx1/r-digest") ‖ dst ‖ u64(x) ‖ nonce)` in place of `dst ‖ u64(x) ‖ nonce`, `eseed` covered `SHA256(tag("pedx1/eseed-digest") ‖ mint ‖ src ‖ dst ‖ u64(x) ‖ r ‖ ek_hash_dst ‖ u32(ek_version_dst))` in place of these fields, and the prover's scalars covered `d_pr = SHA256(tag("pedx1/prover-digest") ‖ context ‖ u64(v_1) ‖ γ_1 ‖ … ‖ u64(v_m) ‖ γ_m)` in place of the statement and the witness. With a digest, an adversary that chooses the generator's output could search for a collision of the digest with its own queries and get the same `r` for two different amounts.
+- The tags `pedx1/r-digest`, `pedx1/eseed-digest` and `pedx1/prover-digest` are no longer used.
+- The client library checks `SHA256(ek_dst) = ek_hash` before it encapsulates ([Keys](#keys)).
+- Test vectors: `r`, `C`, `eseed`, `ct`, `ss`, `K`, `enc`, `credit_anchor`, `rest_transfer`, `meta_transfer`, `meta_return`, `append_2`, `append_3`, `pending_agg`, `park_append`, `owner_pad`, `ae`, `A`, `s_0`, `s_1`, `s_131` and `proof_u64_sha256` change; `d_pr` is removed. The keys and every value that does not depend on `r` or on the prover's scalars are unchanged.
 
 v0.3.0 differs from v0.2.0 in these places. All but the second change bytes that clients and the program exchange or derive, so the two releases do not interoperate.
 

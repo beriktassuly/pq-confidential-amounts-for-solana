@@ -29,6 +29,7 @@ fn full_transfer_retries_equal_openings() {
     let mut payment = Payment {
         channel: &channel,
         receiver_key: &receiver_key,
+        ek_hash: sha256(&[&receiver_key]),
         available: &before,
         amount: 200,
         out_counter: 5,
@@ -71,6 +72,7 @@ fn credit_and_owner_opening_round_trip() {
     let payment = Payment {
         channel: &channel,
         receiver_key: &receiver.public_key(),
+        ek_hash: receiver.fingerprint(),
         available: &available,
         amount: 7,
         out_counter: 1,
@@ -169,4 +171,31 @@ fn coins_and_channel_key_bind_receiver_key_version_and_ciphertext() {
         key,
         channel_key(&ss, &channel, &ek_hash, &other_ct, &commitment, &nonce)
     );
+}
+
+#[test]
+fn rejects_receiver_key_with_a_different_fingerprint() {
+    let keys = RootKeys::derive(&[1; 64]);
+    let channel = Channel {
+        mint: [0x11; 32],
+        src: [0x22; 32],
+        dst: [0x33; 32],
+        version: 1,
+    };
+    let receiver_key = keys.receiver_key(channel.version).public_key();
+    let ek_hash = RootKeys::derive(&[2; 64])
+        .receiver_key(channel.version)
+        .fingerprint();
+    let payment = Payment {
+        channel: &channel,
+        receiver_key: &receiver_key,
+        ek_hash,
+        available: &test_opening(100, 9).commitment(),
+        amount: 7,
+        out_counter: 1,
+    };
+    assert!(matches!(
+        keys.encrypt_with_entropy(&payment, |_| panic!("unexpected entropy draw")),
+        Err(CreditError::InvalidReceiverKey)
+    ));
 }
