@@ -10,7 +10,6 @@ use solana_message::v1::MAX_TRANSACTION_SIZE as V1_LIMIT;
 use solana_signer::Signer;
 use solana_transaction_error::TransactionError;
 use solana_zk_elgamal_proof_interface::instruction::ProofInstruction;
-use solana_zk_sdk::zk_elgamal_proof_program::build_batched_range_proof_u64_data;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Stats {
@@ -50,6 +49,22 @@ pub(super) fn measure_result(
 }
 
 pub(super) fn assert_baseline(label: &str, stats: Stats) {
+    assert_baselines(&[(label, stats)]);
+}
+
+pub(super) fn assert_baselines(rows: &[(&str, Stats)]) {
+    for (label, stats) in rows {
+        println!(
+            "baseline {label}\t{}\t{}\t{}",
+            stats.cu, stats.data, stats.bytes
+        );
+    }
+    for &(label, stats) in rows {
+        compare_baseline(label, stats);
+    }
+}
+
+fn compare_baseline(label: &str, stats: Stats) {
     let mut row = include_str!("../../baselines/stage3a.tsv")
         .lines()
         .find_map(|line| {
@@ -95,27 +110,22 @@ fn instruction_cu_and_v1_size() {
     let mut vm = Fixture::new();
     let (wallet, init) = vm.uninitialized_wallet(20, 200);
     let stats = measure(&mut vm, &wallet.signer, &[init]);
-    assert_baseline("init", stats);
+    let init_stats = stats;
 
     let deposit = instruction(&wallet, wire::DEPOSIT, &200u64.to_le_bytes());
     let stats = measure(&mut vm, &wallet.signer, &[deposit]);
-    assert_baseline("deposit", stats);
+    let deposit_stats = stats;
 
     let apply = vm.apply_ix(&wallet, &public_opening(200));
     let stats = measure(&mut vm, &wallet.signer, &[apply]);
-    assert_baseline("apply", stats);
+    let apply_stats = stats;
 
     let remaining = public_opening(183);
-    let proof = build_batched_range_proof_u64_data(
-        vec![&remaining.commitment()],
-        vec![remaining.amount],
-        vec![64],
-        vec![&remaining.blinding],
-    )
-    .unwrap();
+    let proof = wallet.keys.prove_range_u64(&[(&remaining, 64)]).unwrap();
     let verify = ProofInstruction::VerifyBatchedRangeProofU64.encode_verify_proof(None, &proof);
     let withdraw = Withdraw {
         amount: 17u64.to_le_bytes(),
+        exp_available: remaining.commitment().to_bytes(),
         owner: vm.owner_write(&wallet, &remaining),
     };
     let mut ix = instruction(&wallet, wire::WITHDRAW, bytes_of(&withdraw));
@@ -124,15 +134,16 @@ fn instruction_cu_and_v1_size() {
         false,
     ));
     let stats = measure(&mut vm, &wallet.signer, &[verify, ix]);
-    assert_baseline("withdraw_u64", stats);
+    let withdraw_u64_stats = stats;
 
     let withdraw = Withdraw {
         amount: remaining.amount.to_le_bytes(),
+        exp_available: pedx_core::points::IDENTITY,
         owner: vm.owner_write(&wallet, &public_opening(0)),
     };
     let ix = instruction(&wallet, wire::WITHDRAW, bytes_of(&withdraw));
     let stats = measure(&mut vm, &wallet.signer, &[ix]);
-    assert_baseline("withdraw_full", stats);
+    let withdraw_full_stats = stats;
 
     vm.run(
         &wallet.signer,
@@ -141,18 +152,26 @@ fn instruction_cu_and_v1_size() {
     .unwrap();
     let seal = instruction(&wallet, wire::SEAL, &[]);
     let stats = measure(&mut vm, &wallet.signer, &[seal]);
-    assert_baseline("seal", stats);
+    let seal_stats = stats;
 
     let mode = mode_ix(vm.authority.pubkey(), wire::GRACE);
     let tx = vm.transaction(&vm.authority, std::slice::from_ref(&mode));
     let bytes = wincode::serialize(&tx).unwrap().len();
     let cu = vm.svm.send_transaction(tx).unwrap().compute_units_consumed;
-    assert_baseline(
-        "set_mode",
-        Stats {
-            cu,
-            data: mode.data.len(),
-            bytes,
-        },
-    );
+    assert_baselines(&[
+        ("init", init_stats),
+        ("deposit", deposit_stats),
+        ("apply", apply_stats),
+        ("withdraw_u64", withdraw_u64_stats),
+        ("withdraw_full", withdraw_full_stats),
+        ("seal", seal_stats),
+        (
+            "set_mode",
+            Stats {
+                cu,
+                data: mode.data.len(),
+                bytes,
+            },
+        ),
+    ]);
 }

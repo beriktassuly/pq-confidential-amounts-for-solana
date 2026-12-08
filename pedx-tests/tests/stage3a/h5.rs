@@ -1,12 +1,12 @@
 use super::{
     fixture::{accept, chunk_ix, instruction, Decision, Fixture, Wallet},
-    measurements::{assert_baseline, measure, Stats},
+    measurements::{assert_baselines, measure, Stats},
     public_opening,
 };
 use bytemuck::Zeroable;
 use pedx_core::{
     journal, points,
-    wire::{self, ExcludedEntry, OwnerWrite},
+    wire::{self, ExcludedEntry, OwnerTrailer},
 };
 use solana_address::Address;
 use solana_message::v1::MAX_TRANSACTION_SIZE;
@@ -22,29 +22,39 @@ fn record(source: Address, incarnation: [u8; 8]) -> ExcludedEntry {
     }
 }
 
+fn chunk_size(vm: &Fixture, dst: &Wallet, excluded: u8, accepted: bool, together: bool) -> usize {
+    let sources: Vec<_> = (40..40 + excluded)
+        .map(|id| Address::new_from_array([id; 32]))
+        .collect();
+    let mut choices: Vec<_> = sources
+        .iter()
+        .map(|&address| Decision::Exclude(record(address, [0; 8])))
+        .collect();
+    if accepted {
+        choices.push(accept(&record(dst.address, [0; 8])));
+    }
+    let mut instructions = Vec::new();
+    if together {
+        instructions.push(instruction(dst, wire::SEAL, &[]));
+    }
+    instructions.push(chunk_ix(
+        dst,
+        &[0; 32],
+        &choices,
+        &sources,
+        accepted.then(OwnerTrailer::zeroed),
+    ));
+    wincode::serialize(&vm.transaction(&dst.signer, &instructions))
+        .unwrap()
+        .len()
+}
+
 fn capacity(vm: &Fixture, dst: &Wallet, together: bool) -> (usize, usize, usize) {
-    let mut choices = Vec::new();
-    let mut sources = Vec::new();
     let mut previous = 0;
-    for id in 40..100u8 {
-        let address = Address::new_from_array([id; 32]);
-        sources.push(address);
-        choices.push(Decision::Exclude(record(address, [0; 8])));
-        let mut instructions = Vec::new();
-        if together {
-            instructions.push(instruction(dst, wire::SEAL, &[]));
-        }
-        instructions.push(chunk_ix(
-            dst,
-            &[0; 32],
-            &choices,
-            &sources,
-            &OwnerWrite::zeroed(),
-        ));
-        let tx = vm.transaction(&dst.signer, &instructions);
-        let bytes = wincode::serialize(&tx).unwrap().len();
+    for excluded in 1..=60 {
+        let bytes = chunk_size(vm, dst, excluded, false, together);
         if bytes > MAX_TRANSACTION_SIZE {
-            return (choices.len() - 1, previous, bytes);
+            return (usize::from(excluded) - 1, previous, bytes);
         }
         previous = bytes;
     }
@@ -91,8 +101,11 @@ fn process_batch(n: usize, excluded: bool, together: bool) -> Stats {
         vm.run(&dst.signer, &[seal]).unwrap();
     }
     let opening = public_opening(if excluded { 0 } else { n as u64 });
-    let update = vm.owner_write(&dst, &opening);
-    instructions.push(chunk_ix(&dst, &prefix, &choices, &sources, &update));
+    let trailer = (!excluded).then(|| OwnerTrailer {
+        exp_available: opening.commitment().to_bytes(),
+        owner: vm.owner_write(&dst, &opening),
+    });
+    instructions.push(chunk_ix(&dst, &prefix, &choices, &sources, trailer));
     let stats = measure(&mut vm, &dst.signer, &instructions);
     let state = vm.state(&dst).state;
     assert_eq!(state.sealed.log.count, [0; 8]);
@@ -114,6 +127,17 @@ fn h5_v1_capacity_cost_and_transaction_ratio() {
     let dst = vm.wallet(21, 0);
     let (n, size, oversize) = capacity(&vm, &dst, false);
     let (combined_n, combined_size, combined_oversize) = capacity(&vm, &dst, true);
+    for (together, expected) in [(false, (4013, 4151, 4051)), (true, (4021, 4159, 4059))] {
+        let excluded_27 = chunk_size(&vm, &dst, 27, false, together);
+        let excluded_28 = chunk_size(&vm, &dst, 28, false, together);
+        let mixed_27 = chunk_size(&vm, &dst, 26, true, together);
+        println!("H5 sizes: seal={together} excluded_27={excluded_27} excluded_28={excluded_28} excluded_26_accepted_1={mixed_27}");
+        assert_eq!((excluded_27, excluded_28, mixed_27), expected);
+        assert!(excluded_27 <= MAX_TRANSACTION_SIZE);
+        assert!(mixed_27 <= MAX_TRANSACTION_SIZE);
+        assert!(excluded_28 > MAX_TRANSACTION_SIZE);
+    }
+    assert_eq!((n, combined_n), (27, 27));
     let accepted_one = process_batch(1, false, false);
     let accepted = process_batch(n, false, false);
     let excluded_one = process_batch(1, true, false);
@@ -138,16 +162,13 @@ fn h5_v1_capacity_cost_and_transaction_ratio() {
     println!("H5 accepted_one: {accepted_one:?}; accepted_batch: {accepted:?}");
     println!("H5 excluded_one: {excluded_one:?}; excluded_batch: {excluded:?}; seal_process: {combined:?}");
     println!("H5 transaction ratio: process={n}:1 seal_process={combined_n}:1; two_sender_pairs_min_bytes={two_credits}");
-    assert!(n >= 26 && combined_n >= 26);
     assert!(accepted_marginal <= 2.0 * 823.0 && accepted_average <= 2.0 * 823.0);
     assert!(excluded_marginal <= 2.0 * 1600.0 && excluded_average <= 2.0 * 1600.0);
-    for (label, stats) in [
+    assert_baselines(&[
         ("process_accept_one", accepted_one),
-        ("process_accept_27", accepted),
+        ("process_accept_max", accepted),
         ("process_exclude_live_one", excluded_one),
         ("process_exclude_live_max", excluded),
         ("seal_process_exclude_live_max", combined),
-    ] {
-        assert_baseline(label, stats);
-    }
+    ]);
 }

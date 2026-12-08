@@ -51,6 +51,7 @@ pub struct Transfer {
 pub struct Apply {
     pub count: [u8; 8],
     pub digest: Bytes32,
+    pub exp_available: Bytes32,
     pub owner: OwnerWrite,
 }
 
@@ -58,6 +59,7 @@ pub struct Apply {
 #[repr(C)]
 pub struct Withdraw {
     pub amount: [u8; 8],
+    pub exp_available: Bytes32,
     pub owner: OwnerWrite,
 }
 
@@ -83,9 +85,16 @@ pub enum ChunkEntry<'a> {
     Excluded(&'a ExcludedEntry),
 }
 
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+pub struct OwnerTrailer {
+    pub exp_available: Bytes32,
+    pub owner: OwnerWrite,
+}
+
 pub struct Chunk<'a> {
     pub prefix: &'a Bytes32,
-    pub owner: &'a OwnerWrite,
+    pub trailer: Option<&'a OwnerTrailer>,
     count: u8,
     bitmap: &'a [u8],
     entries: &'a [u8],
@@ -109,10 +118,17 @@ impl<'a> Chunk<'a> {
         let accepted = usize::from(count) - excluded;
         let entry_len = accepted * core::mem::size_of::<AcceptedEntry>()
             + excluded * core::mem::size_of::<ExcludedEntry>();
-        let (entries, owner) = rest.split_at_checked(entry_len)?;
+        let (entries, trailer_bytes) = rest.split_at_checked(entry_len)?;
+        let trailer = if accepted != 0 {
+            Some(bytemuck::try_from_bytes(trailer_bytes).ok()?)
+        } else if trailer_bytes.is_empty() {
+            None
+        } else {
+            return None;
+        };
         Some(Self {
             prefix,
-            owner: bytemuck::try_from_bytes(owner).ok()?,
+            trailer,
             count,
             bitmap,
             entries,

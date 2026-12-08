@@ -13,7 +13,6 @@ use proptest::{prelude::*, test_runner::FileFailurePersistence};
 use solana_instruction::Instruction;
 use solana_signer::Signer;
 use solana_zk_elgamal_proof_interface::instruction::ProofInstruction;
-use solana_zk_sdk::zk_elgamal_proof_program::build_batched_range_proof_u64_data;
 
 const USERS: usize = 3;
 const INITIAL: u64 = 250;
@@ -232,6 +231,7 @@ fn withdraw(vm: &Fixture, wallet: &Wallet, after: &Opening, amount: u64) -> Vec<
         wire::WITHDRAW,
         bytes_of(&Withdraw {
             amount: amount.to_le_bytes(),
+            exp_available: after.commitment().to_bytes(),
             owner: vm.owner_write(wallet, after),
         }),
     );
@@ -244,13 +244,7 @@ fn withdraw(vm: &Fixture, wallet: &Wallet, after: &Opening, amount: u64) -> Vec<
             solana_sdk_ids::sysvar::instructions::id(),
             false,
         ));
-    let proof = build_batched_range_proof_u64_data(
-        vec![&commitment],
-        vec![after.amount],
-        vec![64],
-        vec![&after.blinding],
-    )
-    .unwrap();
+    let proof = wallet.keys.prove_range_u64(&[(after, 64)]).unwrap();
     vec![
         ProofInstruction::VerifyBatchedRangeProofU64.encode_verify_proof(None, &proof),
         ix,
@@ -469,13 +463,14 @@ fn step(
                 prefix = [0; 32];
             }
             updated.seq += u64::from(accepts);
-            let ix = chunk_ix(
-                wallet,
-                &prefix,
-                &decisions,
-                &sources,
-                &vm.owner_write(wallet, &updated.available),
-            );
+            let trailer = decisions
+                .iter()
+                .any(|entry| matches!(entry, Decision::Accept(_)))
+                .then(|| wire::OwnerTrailer {
+                    exp_available: updated.available.commitment().to_bytes(),
+                    owner: vm.owner_write(wallet, &updated.available),
+                });
+            let ix = chunk_ix(wallet, &prefix, &decisions, &sources, trailer);
             for (src, credit) in returns {
                 next[src].pending.push(credit);
             }

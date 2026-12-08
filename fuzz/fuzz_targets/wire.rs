@@ -51,7 +51,13 @@ fuzz_target!(|data: &[u8]| {
                 decoded_count += 1;
             }
             assert_eq!(decoded_count, count);
-            assert_eq!(&body[consumed..], bytes_of(chunk.owner));
+            let has_accepted = (0..count).any(|i| header[33 + i / 8] & (1 << (i % 8)) == 0);
+            assert_eq!(chunk.trailer.is_some(), has_accepted);
+            if let Some(trailer) = chunk.trailer {
+                assert_eq!(&body[consumed..], bytes_of(trailer));
+            } else {
+                assert!(body[consumed..].is_empty());
+            }
         }
     }
 });

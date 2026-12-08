@@ -20,6 +20,9 @@ pub(super) fn withdraw_pq(
             .ok_or(reject(PedxError::RangeProofUnavailable))?;
         check_range::<BatchedRangeProofU64Data>(instructions, &[remaining])?;
     }
+    if remaining != withdraw.exp_available {
+        return Err(reject(PedxError::AvailableMismatch));
+    }
     let public = u64::from_le_bytes(account.public_balance)
         .checked_add(amount)
         .ok_or(ProgramError::ArithmeticOverflow)?;

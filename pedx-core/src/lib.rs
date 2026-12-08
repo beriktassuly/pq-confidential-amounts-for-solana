@@ -6,6 +6,8 @@ pub mod crypto;
 pub mod error;
 pub mod journal;
 pub mod points;
+#[cfg(feature = "client")]
+pub mod prover;
 pub mod wire;
 
 pub type Bytes32 = [u8; 32];

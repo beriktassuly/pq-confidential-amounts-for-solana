@@ -15,7 +15,6 @@ use solana_signer::Signer;
 use solana_transaction::versioned::VersionedTransaction;
 use solana_transaction_error::TransactionError;
 use solana_zk_elgamal_proof_interface::instruction::ProofInstruction;
-use solana_zk_sdk::zk_elgamal_proof_program::build_batched_range_proof_u128_data;
 use std::path::Path;
 
 pub const PEDX: Address = Address::new_from_array([9; 32]);
@@ -200,6 +199,7 @@ impl Fixture {
         let apply = Apply {
             count: pending.count,
             digest: pending.digest,
+            exp_available: opening.commitment().to_bytes(),
             owner: self.owner_write(wallet, opening),
         };
         instruction(wallet, wire::APPLY, bytes_of(&apply))
@@ -278,13 +278,10 @@ impl Fixture {
             amount: available.amount.checked_sub(amount).unwrap(),
             blinding: &available.blinding - &credit.opening.blinding,
         };
-        let proof = build_batched_range_proof_u128_data(
-            vec![&remaining.commitment(), &credit.opening.commitment()],
-            vec![remaining.amount, credit.opening.amount],
-            vec![64, 64],
-            vec![&remaining.blinding, &credit.opening.blinding],
-        )
-        .unwrap();
+        let proof = src
+            .keys
+            .prove_range_u128(&[(&remaining, 64), (&credit.opening, 64)])
+            .unwrap();
         let verify =
             ProofInstruction::VerifyBatchedRangeProofU128.encode_verify_proof(None, &proof);
         let envelope = &credit.envelope;
@@ -359,8 +356,14 @@ pub fn chunk_ix(
     prefix: &Bytes32,
     entries: &[Decision],
     sources: &[Address],
-    owner: &OwnerWrite,
+    trailer: Option<wire::OwnerTrailer>,
 ) -> Instruction {
+    assert_eq!(
+        trailer.is_some(),
+        entries
+            .iter()
+            .any(|entry| matches!(entry, Decision::Accept(_))),
+    );
     let count = u8::try_from(entries.len()).unwrap();
     let mut payload = prefix.to_vec();
     payload.push(count);
@@ -375,7 +378,9 @@ pub fn chunk_ix(
             }
         }
     }
-    payload.extend_from_slice(bytes_of(owner));
+    if let Some(trailer) = trailer {
+        payload.extend_from_slice(bytes_of(&trailer));
+    }
     let mut ix = instruction(wallet, wire::PROCESS, &payload);
     ix.accounts.extend(
         sources

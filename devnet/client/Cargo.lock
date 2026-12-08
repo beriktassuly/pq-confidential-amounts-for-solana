@@ -1055,24 +1055,29 @@ dependencies = [
 
 [[package]]
 name = "pedx-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "curve25519-dalek 4.1.3",
  "getrandom 0.4.3",
  "hkdf",
+ "merlin",
  "sha2 0.10.9",
+ "sha3 0.10.9",
  "solana-curve25519",
  "solana-sha256-hasher",
+ "solana-zk-elgamal-proof-interface",
  "solana-zk-sdk",
+ "solana-zk-sdk-pod",
  "subtle",
+ "thiserror",
  "x-wing",
  "zeroize",
 ]
 
 [[package]]
 name = "pedx-devnet"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

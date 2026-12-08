@@ -46,7 +46,6 @@ fn authenticated_exclusion_returns_to_the_live_source() {
     payload.extend(prefix);
     payload.extend([1, 1]);
     payload.extend(bytemuck::bytes_of(&record));
-    payload.extend([0; 80]);
     let Some(Instruction::Process(chunk)) = Instruction::parse(&payload) else {
         panic!("expected a canonical process instruction");
     };

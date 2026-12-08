@@ -73,6 +73,10 @@ case "${1:-}" in
             --lib crypto::quantum -- --nocapture
         ;;
     negative)
+        cargo_pinned test --locked -p pedx-core --lib \
+            crypto::negative::blinding_mask_depends_on_rho -- --exact
+        cargo_pinned test --locked -p pedx-core --lib \
+            crypto::negative::complementary_rho_does_not_cancel_blindings -- --exact
         regression_log=$(mktemp)
         trap 'rm -f -- "$regression_log"' EXIT
         expect_regression vuln-reused-r repeated_rho_does_not_cancel_blindings \
@@ -99,11 +103,14 @@ case "${1:-}" in
         cargo "+$fuzz_rust" metadata --locked --manifest-path fuzz/Cargo.toml \
             --format-version 1 > /dev/null
         cargo "+$fuzz_rust" fuzz run wire target/fuzz-corpus -- \
-            -max_total_time="$seconds" -max_len=26921 \
+            -max_total_time="$seconds" -max_len=26912 \
             -artifact_prefix="$PWD/target/fuzz-artifacts/"
         ;;
     bench)
         cargo_pinned run --locked --release -p pedx-bench --bin xwing
+        cpu_model=$(awk -F ': ' '/^model name[[:space:]]*:/ { print $2; exit }' /proc/cpuinfo 2>/dev/null || true)
+        printf 'CPU model: %s\n' "${cpu_model:-unknown}"
+        cargo_pinned run --locked --release -p pedx-core --example prover_timing
         ;;
     cu)
         trap 'du -sh target 2>/dev/null || true; du -sh target/build target/deploy 2>/dev/null || true; df -h .' EXIT

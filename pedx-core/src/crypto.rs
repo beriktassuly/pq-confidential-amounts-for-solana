@@ -18,6 +18,7 @@ const AE: [u8; 9] = tag(b"pedx1/ae");
 const ANCHOR_SALT: [u8; 18] = tag(b"pedx1/anchor-salt");
 const ANCHOR: [u8; 13] = tag(b"pedx1/anchor");
 const CREDIT_ANCHOR: [u8; 20] = tag(b"pedx1/credit-anchor");
+const PROVER: [u8; 13] = tag(b"pedx1/prover");
 const XWING: [u8; 12] = tag(b"pedx1/xwing");
 
 type Kdf = Hkdf<Sha512>;
@@ -30,6 +31,7 @@ pub struct RootKeys {
     k_r: [u8; 64],
     k_ae: [u8; 64],
     k_salt: [u8; 64],
+    k_pr: [u8; 64],
 }
 
 impl RootKeys {
@@ -41,7 +43,12 @@ impl RootKeys {
             k_r: expand(&kdf, &[&RHEDGE]),
             k_ae: expand(&kdf, &[&AE]),
             k_salt: expand(&kdf, &[&ANCHOR_SALT]),
+            k_pr: expand(&kdf, &[&PROVER]),
         }
+    }
+
+    pub(crate) fn prover_key(&self) -> &[u8; 64] {
+        &self.k_pr
     }
 
     fn receiver_seed(&self, version: u32) -> Bytes32 {
@@ -88,7 +95,7 @@ impl RootKeys {
         }
     }
 
-    fn hedge(&self, payment: &Payment<'_>, rho: &[u8; 64], nonce: &[u8; 16]) -> Opening {
+    fn blinding_mask(&self, payment: &Payment<'_>, rho: &[u8; 64], nonce: &[u8; 16]) -> [u8; 64] {
         let channel = payment.channel;
         let digest = sha256(&[
             &R_DIGEST,
@@ -96,7 +103,7 @@ impl RootKeys {
             &payment.amount.to_le_bytes(),
             nonce,
         ]);
-        let hedge = prf(
+        prf(
             &self.k_r,
             &R,
             &[
@@ -104,8 +111,13 @@ impl RootKeys {
                 &channel.src,
                 &payment.out_counter.to_le_bytes(),
                 &digest,
+                rho,
             ],
-        );
+        )
+    }
+
+    fn hedge(&self, payment: &Payment<'_>, rho: &[u8; 64], nonce: &[u8; 16]) -> Opening {
+        let hedge = Zeroizing::new(self.blinding_mask(payment, rho, nonce));
         let wide = Zeroizing::new(xor(rho, &hedge));
         Opening {
             amount: payment.amount,
@@ -392,7 +404,7 @@ fn channel_key(
     )
 }
 
-fn prf<const N: usize>(key: &[u8; 64], domain: &[u8], data: &[&[u8]]) -> [u8; N] {
+pub(crate) fn prf<const N: usize>(key: &[u8; 64], domain: &[u8], data: &[&[u8]]) -> [u8; N] {
     let kdf = Kdf::from_prk(key).expect("SHA-512 PRK has 64 bytes");
     let info: Vec<&[u8]> = std::iter::once(domain)
         .chain(data.iter().copied())

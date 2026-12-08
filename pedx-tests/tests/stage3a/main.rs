@@ -83,7 +83,10 @@ fn mixed_suffixes_return_credit_to_sender_in_grace() {
         &first_digest,
         &[fixture::Decision::Exclude(b.entry), accept(&c.entry)],
         &[src.address],
-        &vm.owner_write(&dst, &c.credit.opening),
+        Some(wire::OwnerTrailer {
+            exp_available: c.credit.opening.commitment().to_bytes(),
+            owner: vm.owner_write(&dst, &c.credit.opening),
+        }),
     );
     let stats = measure(&mut vm, &dst.signer, &[last]);
     assert_baseline("process_mixed", stats);
@@ -121,7 +124,10 @@ fn mixed_suffixes_return_credit_to_sender_in_grace() {
         &genesis,
         &[accept(&a.entry)],
         &[],
-        &vm.owner_write(&dst, &recipient_opening),
+        Some(wire::OwnerTrailer {
+            exp_available: recipient_opening.commitment().to_bytes(),
+            owner: vm.owner_write(&dst, &recipient_opening),
+        }),
     );
     vm.run(&dst.signer, &[first]).unwrap();
     vm.assert_opening(&dst, &recipient_opening);

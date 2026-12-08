@@ -17,10 +17,7 @@ use solana_message::{v1, VersionedMessage};
 use solana_signer::Signer;
 use solana_transaction::versioned::VersionedTransaction;
 use solana_zk_elgamal_proof_interface::instruction::ProofInstruction;
-use solana_zk_sdk::{
-    encryption::pedersen::PedersenOpening,
-    zk_elgamal_proof_program::build_batched_range_proof_u128_data,
-};
+use solana_zk_sdk::encryption::pedersen::PedersenOpening;
 use std::{
     path::Path,
     str::FromStr,
@@ -421,6 +418,7 @@ pub fn install(program: Address, output: &Path, deploy_signature: String) -> Res
     let apply = Apply {
         count: state.pending.log.count,
         digest: state.pending.log.digest,
+        exp_available: opening.commitment().to_bytes(),
         owner: sender_keys
             .owner_write(
                 mint_address.as_array(),
@@ -526,13 +524,9 @@ pub fn series(provider: &str, deployment: &Path, output: &Path, count: u32) -> R
                 .context("insufficient mock balance")?,
             blinding: &available.blinding - &credit.opening.blinding,
         };
-        let proof = build_batched_range_proof_u128_data(
-            vec![&remaining.commitment(), &credit.opening.commitment()],
-            vec![remaining.amount, credit.opening.amount],
-            vec![64, 64],
-            vec![&remaining.blinding, &credit.opening.blinding],
-        )
-        .map_err(|_| anyhow!("range proof creation failed"))?;
+        let proof = sender
+            .prove_range_u128(&[(&remaining, 64), (&credit.opening, 64)])
+            .map_err(|_| anyhow!("range proof creation failed"))?;
         let verify =
             ProofInstruction::VerifyBatchedRangeProofU128.encode_verify_proof(None, &proof);
         let e = credit.envelope;
