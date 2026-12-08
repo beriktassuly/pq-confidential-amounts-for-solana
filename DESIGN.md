@@ -718,7 +718,7 @@ New, to our knowledge:
 
 1. This document gives proof sketches. Full proofs of Theorems 1 to 4 are written up but not yet public, and nothing is peer reviewed or mechanized.
 2. A5 is assumed for the deployed proof program, whose transcript we did not compare with the analysed protocol. Its second part is proved in the literature for a range proof with one commitment, not for the aggregate used here.
-3. The hedged prover is our own port of the SDK prover. It is tested against the native verifier and has no independent audit. The chain of origin is dalek-cryptography `bulletproofs` (MIT) → `solana-zk-sdk` (Apache-2.0) → this port; the licence texts are in `NOTICE` and `LICENSES/`.
+3. The hedged prover is our own port of the SDK prover. It is tested against the native verifier and has no independent audit. The chain of origin is dalek-cryptography `bulletproofs` (MIT) → `solana-zk-sdk` (Apache-2.0) → this port; `NOTICE` points to both licence texts: Apache-2.0 in `LICENSE`, MIT in `LICENSES/MIT-bulletproofs.txt`.
 4. Theorem 5 concerns instructions that do not exist, and its composition with Theorem 3 is informal.
 5. The model has no key exposure, no adaptive corruption and no adversary that is quantum during operation.
 6. The `x-wing` and `ml-kem` crates are unaudited and are used through `hazmat` interfaces.
