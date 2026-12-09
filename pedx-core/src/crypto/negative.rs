@@ -29,6 +29,7 @@ fn repeated_rho_does_not_cancel_blindings() {
         let payment = Payment {
             channel: &channel,
             receiver_key: &ek,
+            ek_hash: sha256(&[&ek]),
             available: &available,
             amount,
             out_counter: 5,
@@ -60,6 +61,7 @@ fn complementary_rho_does_not_cancel_blindings() {
     let payment = Payment {
         channel: &channel,
         receiver_key: &ek,
+        ek_hash: sha256(&[&ek]),
         available: &available,
         amount: 13,
         out_counter: 5,
@@ -89,6 +91,7 @@ fn blinding_mask_depends_on_rho() {
     let payment = Payment {
         channel: &channel,
         receiver_key: &ek,
+        ek_hash: sha256(&[&ek]),
         available: &available,
         amount: 13,
         out_counter: 5,

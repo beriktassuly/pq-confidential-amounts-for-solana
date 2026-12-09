@@ -59,6 +59,7 @@ case "${1:-}" in
         ;;
     native)
         cargo_pinned fmt --all -- --check
+        cargo_pinned test --locked -p pedx-core --no-default-features --no-run
         cargo_pinned clippy --locked --workspace --all-targets -- -D warnings
         cargo_pinned test --locked --workspace
         cargo_pinned clippy --locked -p pedx-program --all-targets --features devnet-bootstrap -- -D warnings

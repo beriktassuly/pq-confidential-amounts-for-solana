@@ -269,6 +269,7 @@ impl Fixture {
             .encrypt_credit(&Payment {
                 channel: &channel,
                 receiver_key: &dst_key.public_key(),
+                ek_hash: self.state(dst).state.ek_hash,
                 available: &available_commitment,
                 amount,
                 out_counter: u64::from_le_bytes(state.out_counter),

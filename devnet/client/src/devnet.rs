@@ -512,6 +512,7 @@ pub fn series(provider: &str, deployment: &Path, output: &Path, count: u32) -> R
             .encrypt_credit(&Payment {
                 channel: &channel,
                 receiver_key: &recipient_key.public_key(),
+                ek_hash: recipient.state.ek_hash,
                 available: &available.commitment(),
                 amount,
                 out_counter: u64::from_le_bytes(state.out_counter),

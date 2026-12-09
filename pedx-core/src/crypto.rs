@@ -10,10 +10,8 @@ use x_wing::{
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 const ESEED: [u8; 12] = tag(b"pedx1/eseed");
-const ESEED_DIGEST: [u8; 19] = tag(b"pedx1/eseed-digest");
 const RHEDGE: [u8; 13] = tag(b"pedx1/rhedge");
 const R: [u8; 8] = tag(b"pedx1/r");
-const R_DIGEST: [u8; 15] = tag(b"pedx1/r-digest");
 const AE: [u8; 9] = tag(b"pedx1/ae");
 const ANCHOR_SALT: [u8; 18] = tag(b"pedx1/anchor-salt");
 const ANCHOR: [u8; 13] = tag(b"pedx1/anchor");
@@ -70,6 +68,9 @@ impl RootKeys {
         payment: &Payment<'_>,
         mut entropy: impl FnMut(&mut [u8; 80]) -> Result<(), CreditError>,
     ) -> Result<PreparedCredit, CreditError> {
+        if !bool::from(sha256(&[payment.receiver_key]).ct_eq(&payment.ek_hash)) {
+            return Err(CreditError::InvalidReceiverKey);
+        }
         let ek = EncapsulationKey::try_from(payment.receiver_key.as_slice())
             .map_err(|_| CreditError::InvalidReceiverKey)?;
         let mut random = Zeroizing::new([0; 80]);
@@ -97,12 +98,6 @@ impl RootKeys {
 
     fn blinding_mask(&self, payment: &Payment<'_>, rho: &[u8; 64], nonce: &[u8; 16]) -> [u8; 64] {
         let channel = payment.channel;
-        let digest = sha256(&[
-            &R_DIGEST,
-            &channel.dst,
-            &payment.amount.to_le_bytes(),
-            nonce,
-        ]);
         prf(
             &self.k_r,
             &R,
@@ -110,7 +105,9 @@ impl RootKeys {
                 &channel.mint,
                 &channel.src,
                 &payment.out_counter.to_le_bytes(),
-                &digest,
+                &channel.dst,
+                &payment.amount.to_le_bytes(),
+                nonce,
                 rho,
             ],
         )
@@ -132,17 +129,20 @@ impl RootKeys {
         nonce: &[u8; 16],
         opening: &Opening,
     ) -> [u8; 64] {
-        let digest = sha256(&[
-            &ESEED_DIGEST,
-            &channel.mint,
-            &channel.src,
-            &channel.dst,
-            &opening.amount.to_le_bytes(),
-            opening.blinding.as_bytes(),
-            ek_hash,
-            &channel.version.to_le_bytes(),
-        ]);
-        prf(&self.k_es, &ESEED, &[nonce, &digest])
+        prf(
+            &self.k_es,
+            &ESEED,
+            &[
+                nonce,
+                &channel.mint,
+                &channel.src,
+                &channel.dst,
+                &opening.amount.to_le_bytes(),
+                opening.blinding.as_bytes(),
+                ek_hash,
+                &channel.version.to_le_bytes(),
+            ],
+        )
     }
 
     fn seal(
@@ -285,6 +285,7 @@ pub struct Channel {
 
 pub struct Payment<'a> {
     pub channel: &'a Channel,
+    pub ek_hash: Bytes32,
     pub receiver_key: &'a [u8; RECEIVER_KEY_BYTES],
     pub available: &'a PedersenCommitment,
     pub amount: u64,
