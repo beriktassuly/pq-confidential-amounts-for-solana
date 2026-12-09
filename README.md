@@ -78,7 +78,7 @@ A discrete-log break does not reveal amounts. It does let an attacker open a com
 
 Hypotheses and refutation thresholds were written down before measuring. Method changes made after data began to arrive are dated in [devnet/PROTOCOL.md](devnet/PROTOCOL.md).
 
-The devnet and mainnet measurements (H3, H4 and the mainnet probes) and all files in [`data`](data) were made on release v0.1.0. Releases v0.2.0 and v0.3.0 changed the formats ([SPEC.md](SPEC.md#versions)) and did not repeat them.
+The devnet and mainnet measurements (H3, H4 and the mainnet probes) and the files in [`data`](data) outside `data/devnet-v0.3.1` were made on release v0.1.0. Releases v0.2.0, v0.3.0 and v0.3.1 changed the formats ([SPEC.md](SPEC.md#versions)). H3 is being repeated on v0.3.1 ([MEASUREMENTS.md](MEASUREMENTS.md#h3-repeated-on-v031)); H4 and the mainnet probes were not repeated.
 
 Environment: LiteSVM 0.18.2 with the Agave 4.3.2 runtime, SBPF v3, v1 transactions ([SIMD-0385](https://github.com/solana-foundation/solana-improvement-documents/blob/main/proposals/0385-transaction-v1.md), active on mainnet-beta since 15 September 2026). Details: [MEASUREMENTS.md](MEASUREMENTS.md).
 
@@ -87,15 +87,15 @@ Environment: LiteSVM 0.18.2 with the Agave 4.3.2 runtime, SBPF v3, v1 transactio
 | H0 | Syscall prices match Agave | 0% deviation (source comparison) | ✅ |
 | H1 | TransferPq fits one v1 transaction | 2,685 B of 4,096 | ✅ |
 | H2 | Native proofs work on bare commitments | yes, except the identity point → rule S16 | ✅ with limit |
-| H3 | Receiver recovers all credits from RPC history | devnet: 200 of 200 on both RPCs, 61 h after the first credit; again at 127 h | ✅ on devnet |
+| H3 | Receiver recovers all credits from RPC history | devnet, v0.1.0: 200 of 200 on both RPCs, 61 h after the first credit; again at 127 h. v0.3.1: TODO | ✅ on devnet (v0.1.0) |
 | H4 | Median send → finalized ≤ 1 s | devnet: public RPC 0.62–0.93 s (31 observed sends of 44); Helius 0.68–1.06 s | ✅ public, undetermined Helius |
 | H5 | ≥ 26 exclusions per chunk, cost within limits | 27, with or without Seal; 875 / 2,589 CU per record | ✅ |
 | H6 | X-Wing encaps + decaps under 5 ms | 0.514 ms p50 native; 0.829 ms p50 WASM (Node.js) | ✅ native |
 | H7 | `ae` mask safe under `seq` reuse | holds by construction; regression test: 0 of 128 pairs leak | ✅ test |
 
-Key numbers: TransferPq data 1,333 B; transfer 204,317 CU, of which 200,000 is the native U128 check; account state 456 B.
+Key numbers: TransferPq data 1,333 B; transfer 204,317 CU, of which 200,000 is the native U128 check; account state 456 B. A Token-2022 confidential transfer in the same environment, with its proofs in the same transaction, takes 238,220 CU, of which 222,800 are native proofs ([MEASUREMENTS.md](MEASUREMENTS.md#token-2022-confidential-transfers)).
 
-Test strength: 173 mutants in the wire parser and the host-testable program functions, of which 8 did not compile and the other 165 were caught; 10,000 state-machine sequences per weekly run; 72.9 M fuzz inputs on the wire parser (v0.1.0). Scope and gaps: [MEASUREMENTS.md](MEASUREMENTS.md#test-strength).
+Test strength: 176 mutants in the wire parser and the host-testable program functions, of which 8 did not compile and the other 168 were caught; 10,000 state-machine sequences per weekly run; 72.9 M fuzz inputs on the wire parser (v0.1.0). Scope and gaps: [MEASUREMENTS.md](MEASUREMENTS.md#test-strength).
 
 ## Limitations
 
@@ -108,7 +108,7 @@ Test strength: 173 mutants in the wire parser and the host-testable program func
 - **No key rotation.** `ek_version` is set once, at InitAccount.
 - **Griefing.** Anyone can fill a receiver's pending log up to `max_pending` with credits the receiver cannot open. The credits return to the attacker, so the attack costs only fees. The receiver clears at least 26 such credits per transaction (H5), but honest senders see `PendingFull` in the meantime.
 - **Parked credits have no exit** in the prototype.
-- **H3 is a devnet result** for 200 transfer credits from one sender to a receiver that had not applied before. The mainnet probes test block and transaction availability by slot, not the per-address index that recovery uses.
+- **H3 is a devnet result** on v0.1.0 for 200 transfer credits from one sender to a receiver that had not applied before. The mainnet probes test block and transaction availability by slot, not the per-address index that recovery uses.
 - **H4 is undetermined on Helius**, and the public verdict rests on the 31 observed sends of 44.
 - **WASM timing** was measured under Node.js, not in a browser.
 - **Unaudited dependencies.** The `x-wing` and `ml-kem` crates have no independent audit. PedKEM calls X-Wing's derandomized encapsulation through the crates' `hazmat` API, with coins from a keyed PRF over fresh randomness. FIPS 203 reserves the underlying derandomized ML-KEM interface for testing; the argument for this use is in [DESIGN.md](DESIGN.md#56-hedged-encapsulation-and-fips-203).
@@ -120,7 +120,7 @@ Test strength: 173 mutants in the wire parser and the host-testable program func
 | --- | --- |
 | [`pedx-core`](pedx-core) | wire formats, hash log, client cryptography (`client` feature; `no_std` without it), test vectors |
 | [`pedx-program`](pedx-program) | the Solana SBF program |
-| [`pedx-tests`](pedx-tests) | LiteSVM tests, CU and size baselines, state-machine properties |
+| [`pedx-tests`](pedx-tests) | LiteSVM tests, CU and size baselines, state-machine properties, Token-2022 comparison |
 | [`pedx-bench`](pedx-bench) | X-Wing timing |
 | [`fuzz`](fuzz) | wire-parser fuzz target |
 | [`devnet`](devnet) | devnet and read-only mainnet RPC client, a separate workspace ([protocol](devnet/PROTOCOL.md)) |
@@ -138,7 +138,8 @@ bash scripts/check.sh cu           # SBF build, LiteSVM tests, CU and size basel
 bash scripts/check.sh properties   # state-machine properties (PROPTEST_CASES, default 4)
 bash scripts/check.sh negative     # each weakened variant must fail its test
 bash scripts/check.sh quantum      # discrete-log disclosure model
-bash scripts/check.sh bench        # X-Wing timing
+bash scripts/check.sh bench        # X-Wing and range-prover timing
+bash scripts/check.sh token-2022-baseline  # Token-2022 confidential transfers, same environment
 bash scripts/check.sh fuzz-setup && bash scripts/check.sh fuzz
 ```
 

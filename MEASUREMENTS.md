@@ -2,7 +2,7 @@
 
 Compute-unit (CU) and size figures are enforced by tests: `bash scripts/check.sh cu` fails if any of them differs from [`pedx-tests/baselines`](pedx-tests/baselines). Timings, fuzz and mutation counts and network results are outputs of the runs described in each section. H0 is a comparison with the Agave source.
 
-**Versions.** The devnet and mainnet measurements (H3, H4 and the mainnet probes) and all files in [`data`](data) were made on release v0.1.0. Releases v0.2.0 and v0.3.0 changed the formats ([SPEC.md](SPEC.md#versions)); these runs were not repeated. The compute-unit and size figures are those of v0.3.0.
+**Versions.** The devnet and mainnet measurements (H3, H4 and the mainnet probes) and the files in [`data`](data) outside `data/devnet-v0.3.1` were made on release v0.1.0. Releases v0.2.0, v0.3.0 and v0.3.1 changed the formats ([SPEC.md](SPEC.md#versions)). Of these, only H3 is being repeated, on v0.3.1 ([below](#h3-repeated-on-v031)). The compute-unit and size figures are those of v0.3.0 and hold for v0.3.1, whose program binary is the same (47,216 B). The prover timings, the mutation counts and the state-machine run are from v0.3.1.
 
 **Environment.** Rust 1.97.1; LiteSVM 0.18.2 with the Agave 4.3.2 runtime; `cargo-build-sbf` 4.4.0, platform tools v1.57, SBPF v3. Transactions are v1 ([SIMD-0385](https://github.com/solana-foundation/solana-improvement-documents/blob/main/proposals/0385-transaction-v1.md)), serialized with `wincode`, one Ed25519 signature. Native proofs are verified by the real ZK ElGamal Proof Program inside LiteSVM; clients build real openings and X-Wing ciphertexts.
 
@@ -15,7 +15,7 @@ Refutation thresholds were fixed before measuring. Method changes made after dat
 | H0 | Syscall prices | deviation > 10% | 0% | Confirmed (source comparison) |
 | H1 | TransferPq in one v1 | > 4,096 B | 2,685 B | Confirmed |
 | H2 | Proofs over bare commitments | a proof type fails | all work; identity not representable | Confirmed with limit (S16) |
-| H3 | Recovery from RPC history | any of 200 credits missing or a check fails | 200 of 200 on both RPCs at 61 h | Confirmed on devnet |
+| H3 | Recovery from RPC history | any of 200 credits missing or a check fails | v0.1.0: 200 of 200 on both RPCs at 61 h; v0.3.1: TODO | Confirmed on devnet (v0.1.0) |
 | H4 | Send → finalized | median of lower bounds > 1 s; confirmed if median of upper bounds ≤ 1 s | public 615–929 ms; Helius 682–1,057 ms | Confirmed on public; undetermined on Helius |
 | H5 | Exclusions per chunk and cost | < 26 sources; > 1,646 / 3,200 CU per record | 27 sources; 875 / 2,589 CU | Confirmed |
 | H6 | X-Wing encaps + decaps | > 5 ms | 0.514 ms p50, 0.781 ms max native; 0.829 ms p50 WASM | Confirmed natively; WASM measured |
@@ -69,7 +69,7 @@ Tests check the specific error code for each rejection: a full withdrawal with a
 
 ## H3 and H4: devnet
 
-Program `E2ETKJYqgYHvftkVSjTc9z1M4nA1Rci6s5r7c4YuxUoK` on devnet; accounts and setup signatures are in [`devnet/deployment.json`](devnet/deployment.json). Method and thresholds: [devnet/PROTOCOL.md](devnet/PROTOCOL.md). The runs were GitHub Actions jobs in the private working repository; their raw outputs are in [`data`](data). The 200 credits were sent on 1 December 2026 (UTC) in manual bursts; the first credit is at 02:44 UTC.
+Release v0.1.0, program `E2ETKJYqgYHvftkVSjTc9z1M4nA1Rci6s5r7c4YuxUoK` on devnet; accounts and setup signatures are in [`devnet/deployment.json`](devnet/deployment.json). Method and thresholds: [devnet/PROTOCOL.md](devnet/PROTOCOL.md). The runs were GitHub Actions jobs in the private working repository; their raw outputs are in [`data`](data). The 200 credits were sent on 1 December 2026 (UTC) in manual bursts; the first credit is at 02:44 UTC.
 
 ### H3: recovery from RPC history
 
@@ -85,6 +85,21 @@ Deciding run, 3 December:
 Clean time excludes the client's own pacing and back-off; both are within the 30 s target. A repeat on 6 December, 127 h after the first credit, again found and opened 200 of 200 on both providers (clean time 57.3 s public, which is above the target, and 2.0 s Helius); it is not part of the verdict. Before the deciding run, a first preliminary run got 199 of 200 on public after 128 retries and 200 of 200 on Helius. After the pacing change in the protocol, a second preliminary run got 200 of 200 on both.
 
 What this run did not exercise: Deposit and Return records, credits that share a slot, a receiver with earlier buckets, a source account that was closed or recreated, and a history padded with unrelated transactions that mention the receiver's address.
+
+### H3 repeated on v0.3.1
+
+The repeat uses the v0.3.1 formats and the public devnet RPC only. Program `93pJXtjGKa6GHPybRjkBFppRSQCyMCFMKQcKuDGFQDdt`; the program and the client were built from main at `b60d4b1`. Accounts and setup signatures are in [`data/devnet-v0.3.1/deployment.json`](data/devnet-v0.3.1/deployment.json), the summary of the sending half in [`measurement.json`](data/devnet-v0.3.1/measurement.json) and the send logs in [`sends`](data/devnet-v0.3.1/sends).
+
+- **Binary.** The deployed build has the `devnet-bootstrap` feature: 49,632 B, SHA-256 `db9c2d3683ffd318191e2b1a6f15a62a39c2bce79b2a70e293e89de9c863dc62`. The feature adds BootstrapAccount (`0xE0`) and BootstrapMint (`0xE1`) and leaves instructions `0x00`–`0x07` and `0xF0`–`0xF3` untouched. The ordinary build of the same commit has 47,216 B and SHA-256 `e54e5b083ca327bc4fc4218bb588f599f42eeef880b482bccf2901cbe3618999`, which is the binary of v0.3.0.
+- **Credits.** 200 transfer credits from one sender to one receiver, sent on 9 December 2026: 200 transfer transactions succeeded and none failed on chain. The first credit is at 15:29:58 UTC (slot 531228907), the last at 16:24:14 UTC (slot 531242448). Because the public RPC answers quick consecutive sends with 429, the credits were sent mostly in pairs, with pauses between them.
+- **Keys.** The payer, which is also the upgrade authority, and the sender are disposable keys, destroyed after the data were pushed. Only the receiver's root key is published, in [`receiver-ikm.hex`](data/devnet-v0.3.1/receiver-ikm.hex).
+- **Recovery.** By the protocol, not before 48 h after the first credit, that is, not before 2026-12-11 15:29:58 UTC.
+
+TODO: recovery results.
+
+| RPC | First credit age, h | Found / opened | Missing / unfetched | Digest / aggregate | Wall / clean time, s | Calls / retries | H3 |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | --- |
+| public | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
 
 ### H4: send → finalized
 
@@ -205,7 +220,20 @@ The client builds range proofs with its own prover, a port of the prover of `sol
 - A U64 proof is the same byte for byte for the same statement, witness, key and `rho_pr`, and differs when any of them changes.
 - The prover draws 64 bytes of `rho_pr` from the system generator and nothing else; the number of derived scalars, `2N + 4`, is checked in the code.
 
-**Time to build a proof.** Three runs of `bash scripts/check.sh bench` at `11a483d` in GitHub Codespaces (AMD EPYC 7763, release build, `solana-zk-sdk` 7.0.1). Each run used 10 warm-up proofs per prover and proof type, then 200 adjacent pairs per proof type, alternating which prover ran first. U64 uses one 64-bit range; U128 uses two 64-bit ranges. The last column is the median of the 200 per-pair PedKEM/SDK ratios.
+**Time to build a proof.** Three runs of `bash scripts/check.sh bench` at `b60d4b1` (main, v0.3.1 formats) in GitHub Codespaces (AMD EPYC 7763, release build, `solana-zk-sdk` 7.0.1). Each run used 10 warm-up proofs per prover and proof type, then 200 adjacent pairs per proof type, alternating which prover ran first. U64 uses one 64-bit range; U128 uses two 64-bit ranges. The last column is the median of the 200 per-pair PedKEM/SDK ratios.
+
+| Run | Proof | PedKEM median (ms) | SDK median (ms) | Median paired PedKEM/SDK |
+| --- | --- | ---: | ---: | ---: |
+| 1 | U64 | 13.766 | 13.183 | 1.0442× (+4.42%) |
+| 1 | U128 | 26.157 | 25.158 | 1.0393× (+3.93%) |
+| 2 | U64 | 14.152 | 13.864 | 1.0206× (+2.06%) |
+| 2 | U128 | 27.083 | 25.522 | 1.0608× (+6.08%) |
+| 3 | U64 | 12.680 | 12.229 | 1.0371× (+3.71%) |
+| 3 | U128 | 24.238 | 23.833 | 1.0166× (+1.66%) |
+
+PedKEM's prover was slower than the SDK's in all six comparisons, by 2–6% in the median paired ratio. The size of the gap varied between runs on the shared host, and three runs do not narrow it further.
+
+**Earlier runs, v0.3.0.** The same three runs at `11a483d`, with the v0.3.0 formats:
 
 | Run | Proof | PedKEM median (ms) | SDK median (ms) | Median paired PedKEM/SDK |
 | --- | --- | ---: | ---: | ---: |
@@ -216,7 +244,7 @@ The client builds range proofs with its own prover, a port of the prover of `sol
 | 3 | U64 | 12.265 | 13.613 | 0.9005× (−9.95%) |
 | 3 | U128 | 23.941 | 26.289 | 0.9101× (−8.99%) |
 
-The paired ratios crossed 1.0 in both proof sizes across the three runs on the shared host.
+In run 3 the SDK was the slower prover for both proof sizes, and the paired ratios fell below 1.0.
 
 ## Discrete-log disclosure model
 
@@ -238,9 +266,9 @@ A mask is the evaluation of a secret random polynomial of degree `d` over a prim
 
 - **X-Wing:** `x-wing` 0.1.1 matches all three draft-11 KATs (KeyGen, EncapsulateDerand, Decapsulate) on full `ek`, `ct`, `ss`.
 - **ML-KEM:** `ml-kem` 0.3.4 (final FIPS 203) passes three NIST ACVP KeyGen and three Encapsulation vectors, each with Decapsulation of the same ciphertext.
-- **PedKEM regression:** `pedx-protocol.txt` fixes every derived value (PRK, subkeys, `seed_X`, `ek`, `r`, `C`, `ct`, `ss`, `K`, `enc`, anchors, metas, genesis, digests, aggregate, `ae`, salt, `A`, and for the prover `d_pr`, the scalars `s_0`, `s_1`, `s_131` and the SHA-256 of a U64 proof).
+- **PedKEM regression:** `pedx-protocol.txt` fixes every derived value (PRK, subkeys, `seed_X`, `ek`, `r`, `C`, `ct`, `ss`, `K`, `enc`, anchors, metas, genesis, digests, aggregate, `ae`, salt, `A`, and for the prover the scalars `s_0`, `s_1`, `s_131` and the SHA-256 of a U64 proof).
 
-- **Independent implementation:** [`scripts/verify-spec.py`](scripts/verify-spec.py), written from SPEC.md alone in Python, reproduces 37 of the 38 values of `pedx-protocol.txt` and the three X-Wing KATs (41 checks). It computes the ciphertext with its own ML-KEM-768 encapsulation and derives `k_pr`, `d_pr` and the prover's scalars itself. These 37 expected values were written by this script, not by the Rust code, so for them the Rust vector test is a check of one implementation against the other. The 38th value, the SHA-256 of a U64 proof, is different: there is no prover in Python, the script copies the value from the file, and only the Rust test checks it against a value that the Rust code wrote. It pins the proof bytes against change and is not an independent check.
+- **Independent implementation:** [`scripts/verify-spec.py`](scripts/verify-spec.py), written from SPEC.md alone in Python, reproduces 36 of the 37 values of `pedx-protocol.txt` and the three X-Wing KATs (40 checks). It computes the ciphertext with its own ML-KEM-768 encapsulation and derives `k_pr` and the prover's scalars itself. These 36 expected values were written by this script, not by the Rust code, so for them the Rust vector test is a check of one implementation against the other. The 37th value, the SHA-256 of a U64 proof, is different: there is no prover in Python, the script copies the value from the file, and only the Rust test checks it against a value that the Rust code wrote. It pins the proof bytes against change and is not an independent check.
 
 Neither KEM crate has an independent audit. Sources of vendored vectors: [`pedx-core/vectors`](pedx-core/vectors/README.md).
 
@@ -271,13 +299,41 @@ Whole signed transaction, including the native proof or Seal where present. Data
 
 The row "Process, 27 accepts" has the label `process_accept_max` in the baseline file.
 
+## Token-2022 confidential transfers
+
+For comparison, `bash scripts/check.sh token-2022-baseline` runs the released Token-2022 program in the same environment (test [`token_2022_baseline.rs`](pedx-tests/tests/token_2022_baseline.rs)). CI runs it on every push to main and on every pull request.
+
+- **Versions.** `spl-token-2022` 11.1.0, the release binary `spl_token_2022-11.1.0.so`, which the script downloads and the test checks against SHA-256 `3dde54d202caa2d10514fd58a154df5f26f07643f9f5fd0402ff08084f0cb954`. Client: `spl-token-2022-interface` 3.1.0, `spl-token-confidential-transfer-proof-generation` and `spl-token-confidential-transfer-proof-extraction` 0.6.1, `solana-zk-sdk` 7.0.1. LiteSVM 0.18.2 with the Agave 4.3.2 runtime.
+- **Setup.** v1 transactions with one signature each. The mint has no auditor and no transfer fees.
+- **What the test checks.** That the public balance and the decrypted available balance are right after each apply, the transfer and the withdrawal; that every transaction fits 4,096 B; and that in a transaction with inline proofs the parts of the compute units sum exactly to its total. It prints the figures below and compares them with no baseline file: a change in them does not fail the test.
+
+Whole signed transaction or transactions. Data is the instruction data of all instructions; a row with several transactions gives sums. With proofs inline, every proof is an instruction of the same transaction. With context-state accounts, as in the helpers of the Rust client, each proof context is created and verified in one transaction and closed in another; these transactions are included.
+
+| Path | Transactions | CU | Data, B | v1, B |
+| --- | ---: | ---: | ---: | ---: |
+| Deposit | 1 | 10,281 | 11 | 260 |
+| ApplyPendingBalance | 1 | 7,954 | 46 | 262 |
+| Transfer, proofs inline | 1 | 238,220 | 2,036 | 2,395 |
+| Withdraw, proofs inline | 1 | 123,821 | 1,307 | 1,629 |
+| Transfer, context-state accounts | 7 | 247,976 | 2,195 | 4,181 |
+| Withdraw, context-state accounts | 5 | 130,263 | 1,413 | 2,798 |
+
+The native verifier does not log the compute units of a proof, so the test also runs each proof instruction in a simulation of its own; the Token-2022 instruction's figure is taken from the runtime log.
+
+| Path | Token-2022 instruction | Equality proof | Ciphertext-validity proof | Range proof |
+| --- | ---: | ---: | ---: | ---: |
+| Transfer, proofs inline | 15,420 | 6,400 | 16,400 | 200,000 (U128) |
+| Withdraw, proofs inline | 6,421 | 6,400 | n/a | 111,000 (U64) |
+
+A token account with the confidential-transfer extension has 465 B; the value of its `ConfidentialTransferAccount` extension has 295 B.
+
 ## Test strength
 
-Mutation testing and the 10,000-sequence state-machine run below were repeated on v0.2.0. The 300 s fuzzing run was last done on v0.1.0; on v0.2.0, CI fuzzes for 20 s on every change.
+Mutation testing and the 10,000-sequence state-machine run below were repeated on v0.3.1. The 300 s fuzzing run was last done on v0.1.0; CI fuzzes for 20 s on every change.
 
 - **Exact failure causes.** Every negative test checks the instruction index and the specific `PedxError` code. For example, a chunk that does not fold to the cursor gives `ChunkDigest` (6016); an excluded Transfer whose source is missing or read-only gives `MissingReturnSource` (6018) or `ReturnSourceReadOnly` (6019). Codes 6000–6029 are checked for stability and uniqueness.
-- **Mutation testing** (`cargo-mutants` 27.1.0, weekly). Three suites: the wire parser and error codes, the host-tested program functions, and `transfer_pq` and `withdraw_pq` replaced as whole functions. On v0.2.0: 173 mutants, 165 caught, 8 unviable, 0 survived ([run](https://github.com/beriktassuly/pq-confidential-amounts-for-solana/actions/runs/47690915973)); on v0.1.0: 171, 163, 8, 0. Unviable mutants do not compile (e.g. `RefMut` constructors, `Default` on parser outputs, `std` in a `no_std` crate).
-- **State machine** (proptest, SBF in LiteSVM, three owners): 10,000 sequences of 19–48 steps in 10 weekly shards; on v0.2.0 in [this run](https://github.com/beriktassuly/pq-confidential-amounts-for-solana/actions/runs/47690919585). Inputs include garbage `ct`/`enc`, changed records, reordered records and prefixes, and replays of signed transactions (`AlreadyProcessed`). After every step: transition status, public balances, openings of all aggregates, sums, cursor, digests, counters, owner `ae` and anchors.
+- **Mutation testing** (`cargo-mutants` 27.1.0, weekly). Three suites: the wire parser and error codes, the host-tested program functions, and `transfer_pq` and `withdraw_pq` replaced as whole functions. On main at `31dfc1e` (9 December 2026, v0.3.1 formats), all 11 shards: 176 mutants, 168 caught, 8 unviable, 0 survived, 0 timeouts. By suite: wire parser and error codes (`pedx-core`) 44 mutants, 40 caught, 4 unviable; program functions (`pedx-program`) 130, 126, 4; `transfer_pq` and `withdraw_pq` 2, 2, 0. The wire suite builds `pedx-core` without default features; since v0.3.0 its shards had failed, and `33fcff0` (PR #4) fixed them by making the `prover_timing` example and the `domain_separation` test require the `client` feature. Earlier: on v0.2.0 173 mutants, 165 caught, 8 unviable, 0 survived ([run](https://github.com/beriktassuly/pq-confidential-amounts-for-solana/actions/runs/47690915973)); on v0.1.0 171, 163, 8, 0. Unviable mutants do not compile (e.g. `RefMut` constructors, `Default` on parser outputs, `std` in a `no_std` crate).
+- **State machine** (proptest, SBF in LiteSVM, three owners): 10,000 sequences of 19–48 steps in 10 weekly shards of 1,000; on v0.3.1 on main at `0f677d6` (8 December 2026), on v0.2.0 in [this run](https://github.com/beriktassuly/pq-confidential-amounts-for-solana/actions/runs/47690919585). Inputs include garbage `ct`/`enc`, changed records, reordered records and prefixes, and replays of signed transactions (`AlreadyProcessed`). After every step: transition status, public balances, openings of all aggregates, sums, cursor, digests, counters, owner `ae` and anchors.
 - **Host tests:** 400 random buckets peeled by random chunks from the end; value leaving sealed appears exactly once in `available`, parked, or the sender's pending.
 - **Fuzzing** (`cargo-fuzz` 0.13.2, real `Instruction::parse`): 72,868,094 inputs in 301 s without a failure on v0.1.0; CI runs 20 s per PR and 300 s weekly.
 
