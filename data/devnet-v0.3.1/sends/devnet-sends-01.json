@@ -1,0 +1,515 @@
+[
+  {
+    "signature": "rHx67LU6TEBpx7gpwDhTviqBXz8if1JK4CW2mGR3bK6XvgmdtiNnf2rtj5aceCnjGqZjynhaFMqbiZWpiUAyebr",
+    "provider": "public",
+    "outcome": "unobserved",
+    "sent_unix_ms": 1796830197799,
+    "slot": null,
+    "processed": {
+      "lower_ms": 354,
+      "upper_ms": null
+    },
+    "confirmed": {
+      "lower_ms": 354,
+      "upper_ms": null
+    },
+    "finalized": {
+      "lower_ms": 354,
+      "upper_ms": null
+    },
+    "polls": {
+      "total": 199,
+      "failed": 197,
+      "rate_limited": 197,
+      "max_gap_ms": 300,
+      "tail_ms": 59591
+    },
+    "failure": "status not observable: polls failed for the last 59591 ms"
+  },
+  {
+    "signature": "5JmvEQnH2mv1q6tPcXdbZRK1F9T1UkA8tQWLJH8MsbcjiEW6Wi6rvZ5NxKXJMhZe1oo7fTyPZY5Cft7qUM8MvYnN",
+    "provider": "public",
+    "outcome": "finalized",
+    "sent_unix_ms": 1796830348173,
+    "slot": 531229533,
+    "processed": {
+      "lower_ms": 58,
+      "upper_ms": 413
+    },
+    "confirmed": {
+      "lower_ms": 658,
+      "upper_ms": 1014
+    },
+    "finalized": {
+      "lower_ms": 658,
+      "upper_ms": 1014
+    },
+    "polls": {
+      "total": 4,
+      "failed": 0,
+      "rate_limited": 0,
+      "max_gap_ms": 300,
+      "tail_ms": 0
+    },
+    "failure": null
+  },
+  {
+    "signature": "2PBrmaZJnSLEL29YrBpkJjDpT5VCwpbxpo1twRJwYNg7xjuhu4GccZJE27dQTMtm1PvLgQycr3sBDcBk26YAUkTr",
+    "provider": "public",
+    "outcome": "finalized",
+    "sent_unix_ms": 1796830349383,
+    "slot": 531229539,
+    "processed": {
+      "lower_ms": 358,
+      "upper_ms": 714
+    },
+    "confirmed": {
+      "lower_ms": 658,
+      "upper_ms": 1015
+    },
+    "finalized": {
+      "lower_ms": 658,
+      "upper_ms": 1015
+    },
+    "polls": {
+      "total": 4,
+      "failed": 0,
+      "rate_limited": 0,
+      "max_gap_ms": 300,
+      "tail_ms": 0
+    },
+    "failure": null
+  },
+  {
+    "signature": "4kWkcrgz6tEewG1UCiSePnWZdvLegAXMG2wP46Gf3bPqtFNKvgZxPKfe4jW4YTj7FDdvyDg8Laqq4tNiEUBAiuUT",
+    "provider": "public",
+    "outcome": "unobserved",
+    "sent_unix_ms": 1796830350595,
+    "slot": null,
+    "processed": {
+      "lower_ms": 676,
+      "upper_ms": null
+    },
+    "confirmed": {
+      "lower_ms": 676,
+      "upper_ms": null
+    },
+    "finalized": {
+      "lower_ms": 676,
+      "upper_ms": null
+    },
+    "polls": {
+      "total": 195,
+      "failed": 193,
+      "rate_limited": 193,
+      "max_gap_ms": 300,
+      "tail_ms": 59267
+    },
+    "failure": "status not observable: polls failed for the last 59267 ms"
+  },
+  {
+    "signature": "3N4ZSUUJd9nc1Fym1eLvH8LZbu5twzUsiJPgfU1szJt1EfX9rJxfmLQheT7j78H4RBHkjmtuHV4WzSjUQhYac9x7",
+    "provider": "public",
+    "outcome": "finalized",
+    "sent_unix_ms": 1796830501045,
+    "slot": 531230171,
+    "processed": {
+      "lower_ms": 358,
+      "upper_ms": 716
+    },
+    "confirmed": {
+      "lower_ms": 658,
+      "upper_ms": 1015
+    },
+    "finalized": {
+      "lower_ms": 658,
+      "upper_ms": 1015
+    },
+    "polls": {
+      "total": 4,
+      "failed": 0,
+      "rate_limited": 0,
+      "max_gap_ms": 302,
+      "tail_ms": 0
+    },
+    "failure": null
+  },
+  {
+    "signature": "4xXAH6k2TJwXkGDZZyUxSbMrSvsuGZuVLDabEBS6cEYQWHBW8avRmwWVuXaXWKA3iSGDbDJo1E6KfufC8Jj5jwRx",
+    "provider": "public",
+    "outcome": "finalized",
+    "sent_unix_ms": 1796830502518,
+    "slot": 531230177,
+    "processed": {
+      "lower_ms": 358,
+      "upper_ms": 715
+    },
+    "confirmed": {
+      "lower_ms": 658,
+      "upper_ms": 1014
+    },
+    "finalized": {
+      "lower_ms": 658,
+      "upper_ms": 1014
+    },
+    "polls": {
+      "total": 4,
+      "failed": 0,
+      "rate_limited": 0,
+      "max_gap_ms": 300,
+      "tail_ms": 0
+    },
+    "failure": null
+  },
+  {
+    "signature": "3PkEpau4qZms6XEpgbYH1S9iaCoHHjypVRAHs9XqEBGqKdgh3sEXwdwxevqufzVJmT5fN8ki2pCj2Dij1FcUB8e6",
+    "provider": "public",
+    "outcome": "unobserved",
+    "sent_unix_ms": 1796830503728,
+    "slot": null,
+    "processed": {
+      "lower_ms": 358,
+      "upper_ms": null
+    },
+    "confirmed": {
+      "lower_ms": 358,
+      "upper_ms": null
+    },
+    "finalized": {
+      "lower_ms": 358,
+      "upper_ms": null
+    },
+    "polls": {
+      "total": 194,
+      "failed": 192,
+      "rate_limited": 192,
+      "max_gap_ms": 299,
+      "tail_ms": 59585
+    },
+    "failure": "status not observable: polls failed for the last 59585 ms"
+  },
+  {
+    "signature": "25zdB5wwkjrJxcEv3jJCkVnatmPGEpKFMpcHBQ5fGsSPJGyEWVbvYKtyxSHWc6y4y74orBF55Exygufn47hrCB9C",
+    "provider": "public",
+    "outcome": "finalized",
+    "sent_unix_ms": 1796830654859,
+    "slot": 531230811,
+    "processed": {
+      "lower_ms": 350,
+      "upper_ms": 698
+    },
+    "confirmed": {
+      "lower_ms": 650,
+      "upper_ms": 998
+    },
+    "finalized": {
+      "lower_ms": 650,
+      "upper_ms": 998
+    },
+    "polls": {
+      "total": 4,
+      "failed": 0,
+      "rate_limited": 0,
+      "max_gap_ms": 300,
+      "tail_ms": 0
+    },
+    "failure": null
+  },
+  {
+    "signature": "m5qv5STxUAae1oD3TDiHq8z3zqz6fCdtwPydxVZJBRV1RaiaKcPVbdsjZeAWC8Rx9YnHuTmAKYprTr27Wa53PeS",
+    "provider": "public",
+    "outcome": "finalized",
+    "sent_unix_ms": 1796830656028,
+    "slot": 531230815,
+    "processed": {
+      "lower_ms": 50,
+      "upper_ms": 398
+    },
+    "confirmed": {
+      "lower_ms": 350,
+      "upper_ms": 698
+    },
+    "finalized": {
+      "lower_ms": 350,
+      "upper_ms": 698
+    },
+    "polls": {
+      "total": 3,
+      "failed": 0,
+      "rate_limited": 0,
+      "max_gap_ms": 300,
+      "tail_ms": 0
+    },
+    "failure": null
+  },
+  {
+    "signature": "NBqAuQBsHMsFKjQfB9Fzcx148CuW5mxGhW25carChKM8RErefvmfhWkXAZhgZfRvJdv35MpMUbmCLdTCp7tkTsc",
+    "provider": "public",
+    "outcome": "unobserved",
+    "sent_unix_ms": 1796830656898,
+    "slot": 531230819,
+    "processed": {
+      "lower_ms": 50,
+      "upper_ms": 398
+    },
+    "confirmed": {
+      "lower_ms": 650,
+      "upper_ms": null
+    },
+    "finalized": {
+      "lower_ms": 650,
+      "upper_ms": null
+    },
+    "polls": {
+      "total": 194,
+      "failed": 191,
+      "rate_limited": 191,
+      "max_gap_ms": 300,
+      "tail_ms": 59192
+    },
+    "failure": "status not observable: polls failed for the last 59192 ms"
+  },
+  {
+    "signature": "2X5jyvYLqemwHAfTrf2EayppCsHTn1nEteiEZQbgQhbJZdEhAjEhLCzBHhS8M2Pp7X46vuDHhoShrPwiM1za1RXj",
+    "provider": "public",
+    "outcome": "finalized",
+    "sent_unix_ms": 1796830807062,
+    "slot": 531231433,
+    "processed": {
+      "lower_ms": 50,
+      "upper_ms": 398
+    },
+    "confirmed": {
+      "lower_ms": 650,
+      "upper_ms": 998
+    },
+    "finalized": {
+      "lower_ms": 650,
+      "upper_ms": 998
+    },
+    "polls": {
+      "total": 4,
+      "failed": 0,
+      "rate_limited": 0,
+      "max_gap_ms": 300,
+      "tail_ms": 0
+    },
+    "failure": null
+  },
+  {
+    "signature": "4PLqg1gusJDdt6vr4VizSsEuCaXfcaJxJbA88wu2ESuJUYQTnQhZrCsNbw3EK2Ep9A4wtuP74AuTZt44RfNMuz15",
+    "provider": "public",
+    "outcome": "finalized",
+    "sent_unix_ms": 1796830808232,
+    "slot": 531231438,
+    "processed": {
+      "lower_ms": 49,
+      "upper_ms": 398
+    },
+    "confirmed": {
+      "lower_ms": 650,
+      "upper_ms": 998
+    },
+    "finalized": {
+      "lower_ms": 650,
+      "upper_ms": 998
+    },
+    "polls": {
+      "total": 4,
+      "failed": 0,
+      "rate_limited": 0,
+      "max_gap_ms": 300,
+      "tail_ms": 0
+    },
+    "failure": null
+  },
+  {
+    "signature": "V13ELDwS8FYb3oVfnsnEZJSpisz1TYJqJn2XowaBcaRGwqBjhQ6JJL32DfaRZwV2dhYsZZ6uNx3LKPFKEGnkfGT",
+    "provider": "public",
+    "outcome": "unobserved",
+    "sent_unix_ms": 1796830809402,
+    "slot": null,
+    "processed": {
+      "lower_ms": 350,
+      "upper_ms": null
+    },
+    "confirmed": {
+      "lower_ms": 350,
+      "upper_ms": null
+    },
+    "finalized": {
+      "lower_ms": 350,
+      "upper_ms": null
+    },
+    "polls": {
+      "total": 193,
+      "failed": 191,
+      "rate_limited": 191,
+      "max_gap_ms": 300,
+      "tail_ms": 59601
+    },
+    "failure": "status not observable: polls failed for the last 59601 ms"
+  },
+  {
+    "signature": "4paqQoUZTu7NkQc4m2BaHdELYqiMdTgX7uyN4Pi6UmoxTGZf97xvLA1PVFbvfci8k8PQb4Ua9n9jZX3WJ2Nnrkp1",
+    "provider": "public",
+    "outcome": "finalized",
+    "sent_unix_ms": 1796830959720,
+    "slot": 531232069,
+    "processed": {
+      "lower_ms": 55,
+      "upper_ms": 408
+    },
+    "confirmed": {
+      "lower_ms": 655,
+      "upper_ms": 1008
+    },
+    "finalized": {
+      "lower_ms": 655,
+      "upper_ms": 1008
+    },
+    "polls": {
+      "total": 4,
+      "failed": 0,
+      "rate_limited": 0,
+      "max_gap_ms": 300,
+      "tail_ms": 0
+    },
+    "failure": null
+  },
+  {
+    "signature": "YLkiG5uAavQKnDXMWeQ5EwXmf17AG9iWHY4GYfMTru5udFpCeUFxfBR8sZGwdX1F3xrhUKotV5FbNvU9cYDb7cN",
+    "provider": "public",
+    "outcome": "finalized",
+    "sent_unix_ms": 1796830961272,
+    "slot": 531232077,
+    "processed": {
+      "lower_ms": 354,
+      "upper_ms": 706
+    },
+    "confirmed": {
+      "lower_ms": 654,
+      "upper_ms": 1007
+    },
+    "finalized": {
+      "lower_ms": 654,
+      "upper_ms": 1007
+    },
+    "polls": {
+      "total": 4,
+      "failed": 0,
+      "rate_limited": 0,
+      "max_gap_ms": 301,
+      "tail_ms": 0
+    },
+    "failure": null
+  },
+  {
+    "signature": "479qQ14PMp2AYoDWWVF7ujFQEzraPZwdnrtAdUSCbBVtTtQ3CW77mDjmjz8Q2kRz2WtSQxosWJQvYL44f2UJHQK4",
+    "provider": "public",
+    "outcome": "unobserved",
+    "sent_unix_ms": 1796830962465,
+    "slot": 531232082,
+    "processed": {
+      "lower_ms": 54,
+      "upper_ms": 408
+    },
+    "confirmed": {
+      "lower_ms": 355,
+      "upper_ms": null
+    },
+    "finalized": {
+      "lower_ms": 355,
+      "upper_ms": null
+    },
+    "polls": {
+      "total": 188,
+      "failed": 186,
+      "rate_limited": 186,
+      "max_gap_ms": 300,
+      "tail_ms": 59591
+    },
+    "failure": "status not observable: polls failed for the last 59591 ms"
+  },
+  {
+    "signature": "2mbJPtKLbhityyg1SfZgNcjzCCmUjLo5YQbn1DmCRgJvZnz7qNYoU6ZXBFn2tXJnMB7zmh2tJk1QBgKzP55hG1WZ",
+    "provider": "public",
+    "outcome": "finalized",
+    "sent_unix_ms": 1796831112883,
+    "slot": 531232711,
+    "processed": {
+      "lower_ms": 356,
+      "upper_ms": 710
+    },
+    "confirmed": {
+      "lower_ms": 656,
+      "upper_ms": 1010
+    },
+    "finalized": {
+      "lower_ms": 656,
+      "upper_ms": 1010
+    },
+    "polls": {
+      "total": 4,
+      "failed": 0,
+      "rate_limited": 0,
+      "max_gap_ms": 300,
+      "tail_ms": 0
+    },
+    "failure": null
+  },
+  {
+    "signature": "2S22xR8vALkxpBGpzs2ghgdEvFMj5TUXhNayfyDvj8QN95yLRD1PwvG4Vhx5hx8ea4iSddSZuXwkbH2keRWZCDqR",
+    "provider": "public",
+    "outcome": "finalized",
+    "sent_unix_ms": 1796831114081,
+    "slot": 531232716,
+    "processed": {
+      "lower_ms": 355,
+      "upper_ms": 710
+    },
+    "confirmed": {
+      "lower_ms": 655,
+      "upper_ms": 1010
+    },
+    "finalized": {
+      "lower_ms": 655,
+      "upper_ms": 1010
+    },
+    "polls": {
+      "total": 4,
+      "failed": 0,
+      "rate_limited": 0,
+      "max_gap_ms": 300,
+      "tail_ms": 0
+    },
+    "failure": null
+  },
+  {
+    "signature": "5w1hRRWLvjtrAemQLcfykQWyvRiE5zcEsvb6F7ECUBzwux3fz2MDBsEKF5Q9B1EqAXKhjoZ8KpUUFNxDddGTKzYm",
+    "provider": "public",
+    "outcome": "unobserved",
+    "sent_unix_ms": 1796831115279,
+    "slot": 531232720,
+    "processed": {
+      "lower_ms": 55,
+      "upper_ms": 410
+    },
+    "confirmed": {
+      "lower_ms": 355,
+      "upper_ms": null
+    },
+    "finalized": {
+      "lower_ms": 355,
+      "upper_ms": null
+    },
+    "polls": {
+      "total": 195,
+      "failed": 193,
+      "rate_limited": 193,
+      "max_gap_ms": 300,
+      "tail_ms": 59589
+    },
+    "failure": "status not observable: polls failed for the last 59589 ms"
+  }
+]
