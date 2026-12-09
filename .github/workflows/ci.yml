@@ -51,6 +51,7 @@ jobs:
           restore-keys: cu-${{ runner.os }}-
       - run: bash scripts/check.sh setup
       - run: bash scripts/check.sh cu
+      - run: bash scripts/check.sh token-2022-baseline
       - run: bash scripts/check.sh properties
       - uses: actions/upload-artifact@v7
         if: failure()
