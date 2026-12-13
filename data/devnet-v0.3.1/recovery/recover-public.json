@@ -1,0 +1,19 @@
+{
+  "aggregate_matches": true,
+  "calls": 203,
+  "clean_ms": 109586,
+  "digest_matches": true,
+  "expected": 200,
+  "failures": 0,
+  "first_credit_age_hours": 91.31083333333333,
+  "found": 200,
+  "h3": "confirmed",
+  "missing": [],
+  "opened": 200,
+  "provider": "public",
+  "retries": 0,
+  "slots_requiring_block_order": [],
+  "unfetched": [],
+  "unopened": [],
+  "wall_ms": 201647
+}
