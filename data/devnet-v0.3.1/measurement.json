@@ -1,0 +1,47 @@
+{
+  "network": "devnet",
+  "rpc": "https://api.devnet.solana.com",
+  "format": "v0.3.1",
+  "main_commit": "b60d4b1efeda7c6dc84fd535d737586ebb0cd925",
+  "client_commit": "b60d4b1efeda7c6dc84fd535d737586ebb0cd925",
+  "builds": {
+    "devnet": {
+      "feature": "devnet-bootstrap",
+      "bytes": 49632,
+      "sha256": "db9c2d3683ffd318191e2b1a6f15a62a39c2bce79b2a70e293e89de9c863dc62"
+    },
+    "ordinary": {
+      "bytes": 47216,
+      "sha256": "e54e5b083ca327bc4fc4218bb588f599f42eeef880b482bccf2901cbe3618999"
+    }
+  },
+  "payer": {
+    "address": "CigrfqxS9BRwNf8kN9U9LgqP8xC68ANU4WLh4EJAiawo",
+    "disposable": true,
+    "key_destroyed_after_push": true
+  },
+  "sender": {
+    "address": "7EyHZFYHwH8vkL6wnijmnpxiiNJRrbiDESLMv9VbcLoQ",
+    "disposable": true,
+    "key_destroyed_after_push": true
+  },
+  "upgrade_authority": "CigrfqxS9BRwNf8kN9U9LgqP8xC68ANU4WLh4EJAiawo",
+  "successful_transfer_transactions": 200,
+  "unsuccessful_transfer_attempts": 0,
+  "failed_on_chain_transfer_transactions": 0,
+  "first_credit": {
+    "signature": "rHx67LU6TEBpx7gpwDhTviqBXz8if1JK4CW2mGR3bK6XvgmdtiNnf2rtj5aceCnjGqZjynhaFMqbiZWpiUAyebr",
+    "slot": 531228907,
+    "utc": "2026-12-09T15:29:58Z"
+  },
+  "last_credit": {
+    "signature": "DTJuqAKW4ntzR4hVQqG5JAWNBe4t7tBpqiQuGJAZdAMmTuorwNtibHosyeAkXMoxzgx5em9xZKmvjrnipmTZyyX",
+    "slot": 531242448,
+    "utc": "2026-12-09T16:24:14Z"
+  },
+  "recovery_not_before_utc": "2026-12-11T15:29:58Z",
+  "payer_lamports_before": 5000000000,
+  "payer_lamports_after": 4866241850,
+  "payer_lamports_spent": 133758150,
+  "payer_sol_spent": "0.13375815"
+}

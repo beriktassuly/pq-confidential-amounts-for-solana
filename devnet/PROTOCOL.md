@@ -6,9 +6,11 @@ This is the measurement protocol: what was run, with which rules, and how a verd
 - **H4.** Latency from send to `finalized`. Devnet ran the Alpenglow consensus protocol during the runs; the 1 s threshold has no meaning under the earlier protocol.
 - **Mainnet, read only.** History depth of RPC providers and the lag of `finalized` behind `processed`.
 
-The runs described here were made with release v0.1.0. The client in this tree follows the v0.2.0 formats ([SPEC.md](../SPEC.md#versions)): it takes the incarnation of a source from the TransferPq data and does not parse v0.1.0 transfers. To repeat a step against the deployment in [`deployment.json`](deployment.json), use the tag `v0.1.0`.
+The runs described here were made with release v0.1.0. The client in this tree follows the v0.3.1 formats ([SPEC.md](../SPEC.md#versions)): it takes the incarnation of a source from the TransferPq data and does not parse v0.1.0 transfers. To repeat a step against the deployment in [`deployment.json`](deployment.json), use the tag `v0.1.0`.
 
 Thresholds were fixed before collecting data. The method changed after data began to arrive, on 1 and 2 December 2026; each change is dated where it applies.
+
+On 9 and 13 December 2026 H3 was repeated on the v0.3.1 formats, with the same procedure and thresholds and on the public RPC only ([MEASUREMENTS.md](../MEASUREMENTS.md#h3-repeated-on-v031)). Its deployment is in [`data/devnet-v0.3.1/deployment.json`](../data/devnet-v0.3.1/deployment.json). The client of that run is the one in this tree at `b60d4b1`; where step 2 of the recovery below reads the incarnation of a source from the source's account, as the v0.1.0 client did, it takes the incarnation from the TransferPq data.
 
 ## Rules
 

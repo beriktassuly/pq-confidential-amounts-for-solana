@@ -1,0 +1,37 @@
+{
+  "first_credit_age_at_start_hours": 91.25472222222223,
+  "followup_rpc": {
+    "attempts": {
+      "getSignatureStatuses": 4,
+      "getSignaturesForAddress": 1
+    },
+    "errors": [],
+    "rate_limited": {},
+    "retries": {}
+  },
+  "recovery": {
+    "attempts": 203,
+    "clean_ms": 109586,
+    "failures": 0,
+    "methods": {
+      "getAccountInfo": 1,
+      "getBlock": 0,
+      "getSignaturesForAddress": 1,
+      "getTransaction": 201
+    },
+    "methods_count_kind": "initial calls by method reconstructed from receiver history and recovery output",
+    "rate_limited": 0,
+    "retries": 0,
+    "wall_ms": 201647
+  },
+  "signature_comparison": {
+    "matched": 200,
+    "only_in_recovered_history": [],
+    "only_in_sends": [],
+    "opened_amount_sum": null,
+    "opened_amount_sum_note": "The stock recovery output only reports how many credits opened.",
+    "source": "Receiver history after recovery, excluding setup, failed transactions and the recovery output lists missing and unfetched.",
+    "status": "inferred from the receiver history and agrees with the recovery count"
+  },
+  "started_utc": "2026-12-13T10:45:15Z"
+}

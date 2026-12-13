@@ -1,0 +1,29 @@
+[
+  {
+    "signature": "DTJuqAKW4ntzR4hVQqG5JAWNBe4t7tBpqiQuGJAZdAMmTuorwNtibHosyeAkXMoxzgx5em9xZKmvjrnipmTZyyX",
+    "provider": "public",
+    "outcome": "finalized",
+    "sent_unix_ms": 1796833454054,
+    "slot": 531242448,
+    "processed": {
+      "lower_ms": 381,
+      "upper_ms": 739
+    },
+    "confirmed": {
+      "lower_ms": 981,
+      "upper_ms": 1336
+    },
+    "finalized": {
+      "lower_ms": 981,
+      "upper_ms": 1336
+    },
+    "polls": {
+      "total": 5,
+      "failed": 0,
+      "rate_limited": 0,
+      "max_gap_ms": 300,
+      "tail_ms": 0
+    },
+    "failure": null
+  }
+]

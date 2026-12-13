@@ -24,6 +24,6 @@ The first three files are values copied from the sources above, reformatted as `
 | parked log | the Return record |
 | range proof | one U64 range, 64 bits, for the commitment `42·G + 7·H`; `rho_pr` is 64 bytes of `0x63` |
 
-The prover fields are `k_pr`, the digest `d_pr`, the derived scalars `s_0`, `s_1` and `s_131` (the first, the second and the last of the 132 of a U64 proof), and `proof_u64_sha256`, the SHA-256 of the proof bytes.
+The prover fields are `k_pr`, the derived scalars `s_0`, `s_1` and `s_131` (the first, the second and the last of the 132 of a U64 proof), and `proof_u64_sha256`, the SHA-256 of the proof bytes.
 
 The receiver's key pair is derived from the same `IKM`.
