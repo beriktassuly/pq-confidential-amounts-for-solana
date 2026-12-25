@@ -216,6 +216,7 @@ fn mint_modes_require_authority_and_move_forward() {
         error(1, PedxError::ModeBlocked)
     );
     let withdraw = Withdraw {
+        expected_incarnation: vm.state(&src).state.incarnation,
         amount: 15u64.to_le_bytes(),
         exp_available: points::IDENTITY,
         owner: vm.owner_write(&src, &super::public_opening(0)),
@@ -241,6 +242,11 @@ fn mint_modes_require_authority_and_move_forward() {
             Some(wire::OwnerTrailer::zeroed()),
         ),
         instruction(&dst, wire::WITHDRAW, bytes_of(&withdraw)),
+        instruction(
+            &dst,
+            wire::REQUEUE_RETURN,
+            bytes_of(&wire::RequeueReturn::zeroed()),
+        ),
     ];
     let before = vm.state(&dst);
     for ix in frozen {
@@ -280,6 +286,186 @@ fn stale_owner_sequence_has_its_own_error() {
         error(0, PedxError::OwnerSeq)
     );
     assert_eq!(bytes_of(&vm.state(&wallet)), bytes_of(&before));
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn initial_record_recovers_and_rejects_mixed_snapshots() {
+    let mut vm = Fixture::new();
+    let wallet = vm.wallet(20, 0);
+    let state = vm.state(&wallet).state;
+    let restored = pedx_core::crypto::RootKeys::derive(&[20; 64]);
+    let recover = |snapshot: &wire::AccountState| {
+        restored.recover_balance(
+            super::fixture::MINT.as_array(),
+            wallet.address.as_array(),
+            snapshot,
+        )
+    };
+    assert_eq!(state.anchor_seq, [0; 8]);
+    assert_eq!(recover(&state), Some(public_opening(0)));
+    let mut bad = state;
+    bad.incarnation[0] ^= 1;
+    assert_eq!(recover(&bad), None);
+    bad = state;
+    bad.ae[0] ^= 1;
+    assert_eq!(recover(&bad), None);
+    bad = state;
+    bad.available = points::public_commitment(1).unwrap();
+    assert_eq!(recover(&bad), None);
+    bad = state;
+    bad.anchor[0] ^= 1;
+    assert_eq!(recover(&bad), None);
+    vm.apply(&wallet, &public_opening(0));
+    let mut stale = vm.state(&wallet).state;
+    assert_eq!(recover(&stale), Some(public_opening(0)));
+    stale.anchor = state.anchor;
+    assert_eq!(recover(&stale), None);
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn apply_and_accept_require_current_incarnation() {
+    let mut vm = Fixture::new();
+    let dst = vm.wallet(20, 0);
+    let src = vm.wallet(21, 0);
+    let before = vm.state(&dst);
+    let mut wrong = before.state.incarnation;
+    wrong[0] ^= 1;
+    let mut update = vm.apply_ix(&dst, &public_opening(0));
+    bytemuck::from_bytes_mut::<wire::Apply>(&mut update.data[1..]).expected_incarnation = wrong;
+    assert_eq!(
+        vm.run(&dst.signer, &[update]).unwrap_err(),
+        error(0, PedxError::OwnerIncarnation)
+    );
+    assert_eq!(bytes_of(&vm.state(&dst)), bytes_of(&before));
+    let original = entry(&vm, &src, journal::TRANSFER_KIND);
+    let prefix = seal(&mut vm, &dst, &[original]);
+    let before = vm.state(&dst);
+    let trailer = wire::OwnerTrailer {
+        exp_available: original.commitment,
+        owner: vm.owner_write(&dst, &public_opening(9)),
+        expected_incarnation: wrong,
+    };
+    let ix = chunk_ix(&dst, &prefix, &[accept(&original)], &[], Some(trailer));
+    assert_eq!(
+        vm.run(&dst.signer, &[ix]).unwrap_err(),
+        error(0, PedxError::OwnerIncarnation)
+    );
+    assert_eq!(bytes_of(&vm.state(&dst)), bytes_of(&before));
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn withdrawal_signed_before_recreation_cannot_update_the_new_record() {
+    let mut vm = Fixture::new();
+    let original = vm.wallet(20, 10);
+    fund(&mut vm, &original, 10);
+    let old = vm.state(&original).state;
+    let withdraw = Withdraw {
+        amount: 10u64.to_le_bytes(),
+        exp_available: points::IDENTITY,
+        owner: vm.owner_write(&original, &public_opening(0)),
+        expected_incarnation: old.incarnation,
+    };
+    let ix = instruction(&original, wire::WITHDRAW, bytes_of(&withdraw));
+    let signed = vm.transaction(&original.signer, &[ix]);
+    // Build the replacement through Init and Apply in a separate fixture.
+    // Fixture::run expires the preceding blockhash, which would otherwise
+    // reject the old signature before it reaches the program.
+    let mut replacement = Fixture::new();
+    replacement.svm.warp_to_slot(42);
+    let recreated = replacement.wallet(20, 10);
+    replacement.assert_opening(&recreated, &public_opening(0));
+    fund(&mut replacement, &recreated, 10);
+    let before = replacement.state(&recreated);
+    vm.svm.warp_to_slot(42);
+    vm.store(original.address, &before);
+    assert_ne!(before.state.incarnation, old.incarnation);
+    assert_eq!(before.state.available, old.available);
+    assert_eq!(before.state.anchor_seq, old.anchor_seq);
+    assert_eq!(
+        vm.svm.send_transaction(signed).unwrap_err().err,
+        error(0, PedxError::OwnerIncarnation)
+    );
+    assert_eq!(bytes_of(&vm.state(&recreated)), bytes_of(&before));
+}
+
+#[test]
+#[ignore = "requires the SBF program"]
+fn live_return_when_full_survives_until_owner_requeues() {
+    let mut vm = Fixture::new();
+    let (src, mut init) = vm.uninitialized_wallet(20, 10);
+    bytemuck::from_bytes_mut::<Init>(&mut init.data[1..]).max_pending = 1u64.to_le_bytes();
+    vm.run(&src.signer, &[init]).unwrap();
+    let dst = vm.wallet(21, 0);
+    let deposit = instruction(&src, wire::DEPOSIT, &1u64.to_le_bytes());
+    vm.run(&src.signer, std::slice::from_ref(&deposit)).unwrap();
+    let original = entry(&vm, &src, journal::TRANSFER_KIND);
+    let prefix = seal(&mut vm, &dst, &[original]);
+    let old = vm.state(&src).state;
+    let dst_inc = vm.state(&dst).state.incarnation;
+    let ix = chunk_ix(
+        &dst,
+        &prefix,
+        &[Decision::Exclude(original)],
+        &[src.address],
+        None,
+    );
+    let push = measure(&mut vm, &dst.signer, &[ix]);
+    let item = wire::RequeueReturn {
+        expected_incarnation: old.incarnation,
+        prefix: old.return_overflow.digest,
+        commitment: original.commitment,
+        meta: journal::meta(
+            journal::RETURN_KIND,
+            dst.address.as_array(),
+            &dst_inc,
+            &meta(&original),
+        ),
+    };
+    let pushed = vm.state(&src);
+    let log = pushed.state.return_overflow;
+    assert_eq!(log.count, 1u64.to_le_bytes());
+    assert_eq!(log.aggregate, original.commitment);
+    assert_eq!(
+        log.digest,
+        Domain::Overflow.fold(&item.prefix, &item.commitment, &item.meta)
+    );
+    assert_eq!(bytes_of(&pushed.state.pending), bytes_of(&old.pending));
+    assert_eq!(vm.state(&dst).state.parked.count, [0; 8]);
+    let requeue = instruction(&src, wire::REQUEUE_RETURN, bytes_of(&item));
+    assert_eq!(
+        vm.run(&src.signer, std::slice::from_ref(&requeue))
+            .unwrap_err(),
+        error(0, PedxError::PendingFull)
+    );
+    assert_eq!(bytes_of(&vm.state(&src)), bytes_of(&pushed));
+    vm.set_mode(wire::GRACE);
+    vm.apply(&src, &public_opening(1));
+    let mut corrupt = item;
+    corrupt.meta[0] ^= 1;
+    let wrong = instruction(&src, wire::REQUEUE_RETURN, bytes_of(&corrupt));
+    assert_eq!(
+        vm.run(&src.signer, &[wrong]).unwrap_err(),
+        error(0, PedxError::OverflowDigest)
+    );
+    let pop = measure(&mut vm, &src.signer, std::slice::from_ref(&requeue));
+    let after = vm.state(&src).state;
+    assert_eq!(
+        bytes_of(&after.return_overflow),
+        bytes_of(&old.return_overflow)
+    );
+    assert_eq!(after.pending.log.count, 1u64.to_le_bytes());
+    assert_eq!(after.pending.return_count, 1u64.to_le_bytes());
+    assert_eq!(after.pending.log.aggregate, original.commitment);
+    vm.assert_opening(&src, &public_opening(1));
+    assert_eq!(
+        vm.run(&src.signer, &[requeue]).unwrap_err(),
+        error(0, PedxError::OverflowEmpty)
+    );
+    vm.apply(&src, &public_opening(10));
+    assert_baselines(&[("process_overflow_live_one", push), ("requeue_return", pop)]);
 }
 
 #[test]
@@ -502,6 +688,7 @@ fn withdrawal_with_proof(
     let commitment = remaining.commitment();
     let proof = wallet.keys.prove_range_u64(&[(remaining, 64)]).unwrap();
     let data = Withdraw {
+        expected_incarnation: vm.state(wallet).state.incarnation,
         amount: amount.to_le_bytes(),
         exp_available: commitment.to_bytes(),
         owner: vm.owner_write(wallet, remaining),

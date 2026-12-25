@@ -17,7 +17,7 @@ fn test_opening(amount: u64, scalar: u64) -> Opening {
 }
 
 #[test]
-fn full_transfer_retries_equal_openings() {
+fn identity_ends_one_attempt_and_a_retry_draws_a_new_tuple() {
     let keys = RootKeys::derive(&[7; 64]);
     let channel = test_channel();
     let receiver = RootKeys::derive(&[8; 64]).receiver_key(channel.version);
@@ -34,7 +34,7 @@ fn full_transfer_retries_equal_openings() {
         amount: 200,
         out_counter: 5,
     };
-    let first = keys.hedge(&payment, &rho, &first_nonce);
+    let first = keys.hedge(&payment, &rho, &first_nonce, &[0x63; 64]);
     let available = first.commitment();
     payment.available = &available;
     assert_eq!(
@@ -42,14 +42,19 @@ fn full_transfer_retries_equal_openings() {
         points::IDENTITY
     );
 
-    let mut nonces = [first_nonce, retry_nonce].into_iter();
-    let result = keys
-        .encrypt_with_entropy(&payment, |bytes| {
+    let attempt = |nonce: &[u8; 16]| {
+        keys.encrypt_with_entropy(&payment, |bytes| {
             bytes[..64].copy_from_slice(&rho);
-            bytes[64..].copy_from_slice(&nonces.next().expect("one retry"));
+            bytes[64..80].copy_from_slice(nonce);
+            bytes[80..].fill(0x63);
             Ok(())
         })
-        .unwrap();
+    };
+    assert!(matches!(
+        attempt(&first_nonce),
+        Err(CreditError::IdentityCommitment)
+    ));
+    let result = attempt(&retry_nonce).unwrap();
     assert_eq!(result.envelope.nonce, retry_nonce);
     assert_ne!(result.opening.blinding, first.blinding);
     assert!(range_context_is_representable(&[
@@ -60,6 +65,64 @@ fn full_transfer_retries_equal_openings() {
         receiver.open_credit(&channel, &result.envelope),
         Some(result.opening)
     );
+}
+
+#[test]
+fn transfer_uses_one_tuple_for_credit_and_proof() {
+    use bytemuck::bytes_of;
+    use solana_zk_sdk::zk_elgamal_proof_program::VerifyZkProof;
+    use solana_zk_sdk_pod::range_proof::PodRangeProofU128;
+
+    let keys = RootKeys::derive(&[7; 64]);
+    let channel = test_channel();
+    let receiver = RootKeys::derive(&[8; 64]).receiver_key(channel.version);
+    let available = test_opening(100, 11);
+    let payment = Payment {
+        channel: &channel,
+        receiver_key: &receiver.public_key(),
+        ek_hash: receiver.fingerprint(),
+        available: &available.commitment(),
+        amount: 7,
+        out_counter: 1,
+    };
+    let attempt = |draw: [u8; 144]| {
+        keys.encrypt_with_entropy(&payment, |bytes| {
+            *bytes = draw;
+            Ok(())
+        })
+        .unwrap()
+    };
+    let draw = [0x37; 144];
+    let first = attempt(draw);
+    let repeat = attempt(draw);
+    assert_eq!(first.opening, repeat.opening);
+    assert_eq!(first.envelope.commitment, repeat.envelope.commitment);
+    assert_eq!(first.envelope.nonce, repeat.envelope.nonce);
+    assert_eq!(first.envelope.ct, repeat.envelope.ct);
+    assert_eq!(first.envelope.enc, repeat.envelope.enc);
+    assert_eq!(first.envelope.anchor, repeat.envelope.anchor);
+    for i in [0, 63, 64, 79, 80, 143] {
+        let mut changed = draw;
+        changed[i] ^= 1;
+        let other = attempt(changed);
+        assert_ne!(other.opening.blinding, first.opening.blinding);
+        assert_ne!(other.envelope.commitment, first.envelope.commitment);
+        assert_eq!(
+            receiver.open_credit(&channel, &other.envelope),
+            Some(other.opening)
+        );
+    }
+    let remaining = Opening {
+        amount: available.amount - payment.amount,
+        blinding: &available.blinding - &first.opening.blinding,
+    };
+    let proof = keys.prove_transfer(&remaining, &first).unwrap();
+    proof.verify_proof().unwrap();
+    let entries = [(&remaining, 64), (&first.opening, 64)];
+    let (_, expected, _): (_, PodRangeProofU128, _) = keys
+        .prove_range_with_entropy(&entries, 128, draw[80..].try_into().unwrap())
+        .unwrap();
+    assert_eq!(bytes_of(&proof.proof), bytes_of(&expected));
 }
 
 #[test]
@@ -79,7 +142,7 @@ fn credit_and_owner_opening_round_trip() {
     };
     let credit = keys
         .encrypt_with_entropy(&payment, |bytes| {
-            *bytes = [0x77; 80];
+            bytes.fill(0x77);
             Ok(())
         })
         .unwrap();

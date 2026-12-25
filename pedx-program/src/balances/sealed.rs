@@ -1,10 +1,15 @@
-use super::{next_owner_seq, reset_pending, save_available, INITIALIZED};
+use super::{
+    append_credit, next_owner_seq, pending_full, require_incarnation, reset_pending,
+    save_available, INITIALIZED,
+};
 use crate::reject;
 use pedx_core::{
     error::PedxError,
     journal::{self, Domain},
     points,
-    wire::{AccountState, Chunk, ChunkEntry, Cursor, ExcludedEntry, MockAccount, Sealed},
+    wire::{
+        AccountState, Chunk, ChunkEntry, Cursor, ExcludedEntry, MockAccount, RequeueReturn, Sealed,
+    },
     Bytes32,
 };
 use solana_account_info::AccountInfo;
@@ -79,6 +84,7 @@ pub(super) fn process_chunk<'info>(
     }
     let owner_update = if let Some(amount) = accepted {
         let trailer = chunk.trailer.ok_or(reject(PedxError::InvalidWire))?;
+        require_incarnation(state, trailer.expected_incarnation)?;
         let seq = next_owner_seq(state, &trailer.owner)?;
         let available =
             points::add(state.available, amount).ok_or(ProgramError::InvalidAccountData)?;
@@ -213,20 +219,64 @@ fn return_credit(
     {
         return Ok(false);
     }
-    let pending = &mut source.state.pending;
-    let count = u64::from_le_bytes(pending.return_count)
-        .checked_add(1)
-        .ok_or(ProgramError::ArithmeticOverflow)?;
     let return_meta = journal::meta(
         journal::RETURN_KIND,
         destination_key,
         &destination_inc,
         &meta,
     );
-    pending
-        .log
-        .append(Domain::Pending, entry.commitment, return_meta)
-        .ok_or(ProgramError::InvalidAccountData)?;
-    pending.return_count = count.to_le_bytes();
+    if pending_full(&source.state) {
+        source
+            .state
+            .return_overflow
+            .append(Domain::Overflow, entry.commitment, return_meta)
+            .ok_or(ProgramError::InvalidAccountData)?;
+    } else {
+        append_return(&mut source.state, entry.commitment, return_meta)?;
+    }
     Ok(true)
+}
+
+fn append_return(
+    state: &mut AccountState,
+    commitment: Bytes32,
+    meta: Bytes32,
+) -> Result<(), ProgramError> {
+    let count = u64::from_le_bytes(state.pending.return_count)
+        .checked_add(1)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
+    append_credit(state, commitment, meta)?;
+    state.pending.return_count = count.to_le_bytes();
+    Ok(())
+}
+
+/// Only authenticated returns enter this stack. Popping never adds to available.
+pub(super) fn requeue_return(
+    state: &mut AccountState,
+    key: &Bytes32,
+    item: &RequeueReturn,
+) -> Result<(), ProgramError> {
+    require_incarnation(state, item.expected_incarnation)?;
+    let log = &state.return_overflow;
+    let remaining = u64::from_le_bytes(log.count)
+        .checked_sub(1)
+        .ok_or(reject(PedxError::OverflowEmpty))?;
+    if Domain::Overflow.fold(&item.prefix, &item.commitment, &item.meta) != log.digest {
+        return Err(reject(PedxError::OverflowDigest));
+    }
+    let aggregate =
+        points::subtract(log.aggregate, item.commitment).ok_or(ProgramError::InvalidAccountData)?;
+    if remaining == 0 {
+        if item.prefix != Domain::Overflow.genesis(key, &state.incarnation, 0) {
+            return Err(reject(PedxError::OverflowGenesis));
+        }
+        if aggregate != points::IDENTITY {
+            return Err(reject(PedxError::OverflowAggregate));
+        }
+    }
+    append_return(state, item.commitment, item.meta)?;
+    state.return_overflow.count = remaining.to_le_bytes();
+    state.return_overflow.aggregate = aggregate;
+    state.return_overflow.digest = item.prefix;
+    Ok(())
 }

@@ -2,7 +2,7 @@
 
 Mukhammedali Beriktassuly, December 2026.
 
-Status: draft accompanying the prototype, release v0.3.1. The statements below come with proof sketches under stated assumptions; Theorem 1 is stated with a concrete bound. Full proofs of Theorems 1 to 4 are written up in a paper in preparation, and until it is public the sketches here are all a reader can check. Nothing has been peer reviewed or machine checked.
+Status: draft accompanying the prototype, release v0.3.2. The statements below come with proof sketches under stated assumptions; Theorem 1 is stated with a concrete bound. Full proofs of Theorems 1 to 4 are written up in a paper in preparation, and until it is public the sketches here are all a reader can check. Nothing has been peer reviewed or machine checked.
 
 This document explains why the construction specified in [SPEC.md](SPEC.md) is built the way it is and what can be said about its security. SPEC.md and the code define the bytes; where this document and SPEC.md disagree about a format, SPEC.md is right. Measured numbers come from [MEASUREMENTS.md](MEASUREMENTS.md) and are not re-derived here.
 
@@ -39,7 +39,7 @@ Solana has published a plan for post-quantum signatures and consensus [[SOL-PQ]]
 
 ### 1.2 Approach
 
-A Pedersen commitment `C = x·G + r·H` with uniform `r` hides `x` from an unbounded adversary. The amounts leak through the ciphertexts that let the owner and the receiver *decrypt*, not through the commitments. PedKEM therefore keeps only commitments on chain and sends the opening `(x, r)` of each transferred commitment to the receiver through a key encapsulation mechanism (KEM) that is believed to resist quantum attacks.
+A Pedersen commitment `C = x·G + r·H` with uniform `r` hides `x` from an unbounded adversary. The amounts leak through the ciphertexts that let the owner and the receiver *decrypt*, not through the commitments. PedKEM therefore keeps commitments for amount arithmetic, posts masked openings, anchors and ciphertexts, and sends the opening `(x, r)` of each transferred commitment to the receiver through a key encapsulation mechanism (KEM) that is believed to resist quantum attacks.
 
 Pedersen commitments plus a KEM is not new as an idea (Section 10). What makes it hard in Solana's account model is this. The chain adds incoming commitments to the receiver's balance. If the receiver cannot open one of them, it no longer knows the opening of its own balance and can neither prove ranges nor spend. Token-2022 prevents this today with a proof that the ciphertext and the commitment agree. The same proof for a lattice KEM ciphertext is the expensive part of every post-quantum design we know of.
 
@@ -96,7 +96,7 @@ Every transaction that reaches a block is public, including those whose executio
 
 **Randomness failure.** The system generator of an honest sender returns values that the adversary knows or has chosen, or repeats earlier values (reset, cloned virtual machine). The long-term secret `IKM` stays secret.
 
-Not modelled: side channels; compromise of `IKM` (there is no forward secrecy: `IKM` opens every past credit and balance record of the wallet); adaptive corruption; a malicious mint authority (it can freeze the mint, which blocks funds but reveals nothing).
+The model excludes side channels, adaptive corruption, compromise of `IKM` and a malicious mint authority. There is no forward secrecy. With account and transaction history, `IKM` recovers valid incoming credits and balance records, including records needed to reconstruct sent openings (Section 6.6).
 
 ### 3.2 Properties
 
@@ -172,9 +172,11 @@ Earlier drafts of this design also gave the adversary key-exposure, reset and cl
 | A6 | Discrete logarithms in Ristretto255 are hard for classical adversaries; Ed25519 is unforgeable for classical adversaries | P1, P2, P3 (first part); P4 (both parts) |
 | A7 | An honest sender's generator returns uniform, independent values | P1 only |
 
-On A1: the key of the PRF is `PRK = Extract("pedx1/root", IKM)`, not `IKM` itself, so the extraction step needs its own assumption; this is the extract-then-expand design of [[K10]](#ref-k10).
+On A1: each wallet samples an independent uniform 64-byte `IKM`. The pseudorandomness of `PRK = Extract("pedx1/root", IKM)` is a separate assumption [[K10]](#ref-k10). The Expand assumption is for `HKDF-Expand-SHA512(k, tag(label) ‖ data, n)` on the exact byte strings of [SPEC.md](SPEC.md#notation-and-primitives), with one fixed output length per label under each key. For example, the input to Expand for `r_mask` is 264 bytes including the tag. The queries are classical and the distinguisher can process the answers on a quantum computer later.
 
-On A2: for X-Wing, the authors prove IND-CCA security in the standard model if ML-KEM-768 is IND-CCA secure and SHA3-256 is a PRF, and separately under strong Diffie–Hellman on X25519 in the random-oracle model [[XW]](#ref-xw). Against 𝒜₂ only the first statement helps. Their theorem is for component keys generated from independent coins; the draft expands a 32-byte seed to these coins with SHAKE-256 [[XW-D]](#ref-xwd), and that expansion is the generator of A2. The decapsulation failure rate of ML-KEM-768 is `2^-164.8` [[FIPS203]](#ref-fips203); this is δ. It is an average over key pairs and encapsulation randomness, not a bound for every key, which is why Theorem 1 pays `n_k·q_e·δ`. For X-Wing, `γ ≤ 2^-250`: a ciphertext contains the X25519 output for 32 uniform bytes of the coins, clamping leaves `2^251` scalars, and at most two of them, `k` and `−k` modulo the group order, give the same output.
+On A2: use IND-CCA for X-Wing with independent component key coins. Expand the draft's 32-byte secret seed into component key coins under a separate SHAKE256 PRG assumption [[XW-D]](#ref-xwd). To instantiate the CCA term, specialize Barbosa et al. [[XW]](#ref-xw), Section 6.2, Theorem 2 (QSF, Definition 6), to `F_k(u,v,z) = SHA3-256(k ‖ u ‖ v ‖ z ‖ L)` where `k = ss_M`, `(u,v,z) = (ss_X,ct_X,pk_X)` are 32-byte blocks and `L` is hex `5c2e2f2f5e5c`. Figure 4 puts the fixed label first. Instantiate its public function by parsing the four blocks and evaluating `F` with the draft-11 suffix, preserving the raw ciphertext bytes `ct_X`. Assume PRF security for this exact format. With classical queries followed by quantum computation, charge two ML-KEM-768 CCA advantages, two `F` PRF advantages and twice the component correctness error in place of the combined CCA advantage.
+
+The `2^-164.8` ML-KEM-768 failure estimate [[FIPS203]](#ref-fips203), Section 3.2, Table 1, averages over key and encapsulation coins and uses a heuristic about the internal hashes and XOFs. Substituting it for δ with fixed functions is an assumption. Theorem 1 therefore uses the averaged parameter in `n_k·q_e·δ`. For X-Wing, `γ ≤ 2^-250`: the ciphertext includes the X25519 output for 32 uniform bytes of coins, clamping leaves `2^251` scalars, and at most two of them, `k` and `−k` modulo the group order, give the same output.
 
 On A5: Bulletproofs are stated to rely only on the discrete-logarithm assumption [[BP]](#ref-bp). The Fiat–Shamir transform of the Bulletproofs range proof for one commitment is shown simulation-extractable in the algebraic group model [[GOPTT]](#ref-goptt), [[FKL]](#ref-fkl). The proof used here aggregates two commitments in one proof; for the aggregate we did not find the second part of A5 proved, and it is an assumption in the full sense. We did not check that the transcript of the deployed verifier matches the analysed protocol. The assumption is not a formality: in June 2025 a missing transcript component in this very program allowed forged proofs, and the program was disabled on mainnet-beta [[SOL-PM]](#ref-sol-pm). It has since been re-enabled ([README.md](README.md)).
 
@@ -201,22 +203,23 @@ The rest of the construction uses the KEM through this interface only, and asks 
 
 ### 4.2 Keys
 
-One secret `IKM` per wallet yields, through the PRF, five independent subkeys and the KEM seed ([SPEC.md](SPEC.md#keys)):
+Each wallet derives five subkeys and a versioned KEM seed from `IKM`. Under A1 these are jointly pseudorandom for distinct derivation inputs ([SPEC.md](SPEC.md#keys)):
 
 - `k_r`, `k_es` — hedge the commitment blinding and the encapsulation coins of outgoing credits;
 - `k_pr` — yields the blinding scalars of the range-proof prover;
 - `k_ae`, `k_salt` — mask and anchor the owner's own balance record;
 - `seed_X` — the KEM decapsulation key for incoming credits, per `ek_version`.
 
-The account stores `Hash(ek)` and `ek_version`. The sender's library checks a given `ek` against the stored `Hash(ek)` before it encapsulates. The program never sees a key.
+The account stores `Hash(ek)` and `ek_version`. The sender reads both from authenticated account state. The library checks the hash of the supplied `ek` and parses the key before drawing randomness or encapsulating. The program checks the version at execution and never sees `ek`.
 
 ### 4.3 Credit
 
 To send `x` from `src` to `dst`, the sender builds a credit `(C, ct, enc, nonce, a)` ([SPEC.md](SPEC.md#credit)):
 
 ```text
-r      hedged blinding: fresh randomness XOR a PRF of the payment
-       and of that randomness                                          (Section 5.7)
+rho[64] ‖ nonce[16] ‖ rho_pr[64] = one draw per attempt
+r    = reduce64(rho XOR PRF(k_r, mint ‖ src ‖ u64(out_counter) ‖ dst ‖
+                            u64(x) ‖ nonce ‖ rho ‖ rho_pr))           (Section 5.7)
 C    = Com(x; r)
 coins  PRF output over the nonce, the payment, r, Hash(ek_dst)
        and ek_version                                                  (Section 5.6)
@@ -231,17 +234,17 @@ a    = Hash(dst ‖ C ‖ x ‖ r ‖ s_c)
 Why each part is there:
 
 - `C` is what the chain adds and subtracts. With uniform `r` it carries no information about `x`.
-- `ct` and `enc` carry the opening. `enc` is a one-time pad under a key used once.
-- The context binds `K` to this payment, to the receiver's key and to the ciphertext, so a ciphertext lifted into another transfer decrypts to noise.
+- `ct` and `enc` carry the opening. The mask is computationally pseudorandom under A2 and A3 for fresh encapsulations to honest receivers. Repeating a credit repeats the same masked opening.
+- The context binds the KDF input to the payment, receiver key and ciphertext. Copying a ciphertext to a different source changes the input. Credit acceptance also requires a canonical opening, the commitment check and the anchor check.
 - `a`, the *credit anchor*, does two jobs. It is a second check of the opening under the secret `s_c`, independent of the check against `C` (Section 5.5). And it is a hash commitment to the opening that does not depend on discrete logarithms (Section 7).
 
-The transfer transaction carries a range proof for `C` and for the sender's remaining balance `available_src − C`. The prover takes its blinding scalars from a PRF over the statement, the witness and fresh randomness, not from the system generator (Section 5.7). The program checks that proof, subtracts `C` from the sender and appends the credit to the receiver's pending log. It does not look inside `ct`, `enc` or `a`.
+The range proof covers the remainder `available_src − C` first and `C` second. The prover derives its scalars under `k_pr` from the statement, witness, `rho_pr` of this same attempt and a scalar index (Section 5.7). The program checks the proof, subtracts `C` from the sender and appends the credit to the receiver's pending log. It does not look inside `ct`, `enc` or `a`.
 
 The receiver decapsulates, removes the pad and checks three things: `r` is canonical, `Com(x; r) = C`, and the recomputed anchor equals `a`. If all hold, the credit *opens*.
 
 ### 4.4 Owner record
 
-Every instruction that changes `available` also stores `ae`, the opening `(b, r_b)` of the new balance masked with a PRF output over the account, its incarnation, a sequence number and the new commitment, and an anchor `A = Hash(context ‖ b ‖ r_b ‖ salt)` with a secret PRF-derived salt ([SPEC.md](SPEC.md#owner-balance-record)). The program does not check their content. It does check that they were computed for the balance it stores: the instruction names the new commitment, in the range-proof context or in a field of its own, and the program compares it with the balance it computes (Section 5.4). They let the owner recover its balance from `IKM` and account state alone, and `A` plays for the balance the role `a` plays for a credit.
+The owner signs InitAccount for the mint and account. The program binds the public opening `(0,0)` to that account's execution-time incarnation, with zero sequence, zero `ae` and zero salt. The resulting anchor is public. Later owner writes store `ae`, the new opening masked with a PRF over the mint, account, incarnation, next sequence and new commitment, and a salted anchor `A` ([SPEC.md](SPEC.md#owner-balance-record)). The program checks the signed account context, sequence and new commitment, leaving `ae` and `A` verification to the owner. The owner can restore the opening from `IKM` and an authenticated current snapshot.
 
 ### 4.5 Pending log, sealing and exclusion
 
@@ -253,29 +256,31 @@ flowchart LR
     P -- "ApplyPendingPq<br/>all records open" --> A["available"]
     P -- "SealPending" --> S["sealed"]
     S -- "ProcessSealedChunk<br/>accepted" --> A
-    S -- "excluded Transfer,<br/>source live" --> R["sender's pending<br/>(Return record)"]
+    S -- "excluded Transfer,<br/>live source with room" --> R["sender's pending<br/>(Return record)"]
+    S -- "live source full" --> O["sender's return overflow"]
+    O -- "RequeueReturn" --> R
     S -- "excluded, source gone;<br/>excluded Return" --> K["parked"]
 ```
 
-- **Pending.** Every incoming credit is appended as a record `(C, meta)`, where `meta` hashes the kind, the source, the source's incarnation, the receiver's key version and the ciphertext fields. The account stores only the digest, the sum and counters. The records themselves live in transaction history.
+- **Pending.** Deposits, transfers and returns with room enter this log as records `(C, meta)`. The nested hashes cover the record kind, source, source incarnation and kind-specific fields, including the key version and ciphertext for a transfer. Only the digest, sum and counters are stored. The records themselves live in transaction history.
 - **Apply.** If every record opens, the owner adds the whole sum to `available` in one instruction. The instruction names the digest and count the owner has checked, so a credit that arrives in between makes it fail instead of slipping in. It also names the balance commitment that the owner expects as the result.
 - **Seal.** Otherwise the owner freezes the pending log into the sealed bucket. New credits go to a fresh pending log.
 - **Process.** The owner submits the sealed records in chunks, from the end of the log towards its start, marking each record accepted or excluded. The program checks that each chunk folds to the stored digest *before* it moves anything, so only commitments that were logged, and hence range-proved, can move.
-- **Exclusion.** An excluded transfer is appended, as a *Return* record, to the pending log of the account it came from, if that account still exists in the same incarnation. Otherwise it is *parked* in the receiver's account. A Return that its original sender excludes is parked as well, so a credit travels back at most once.
+- **Exclusion.** A live source of the same mint and incarnation receives a *Return* in pending or, if full, on its overflow stack. The receiver supplies the writable source. If the supplied account is no longer live, the original transfer is *parked* at the receiver. An excluded Return is parked as well, so a credit travels back at most once. Excluding a deposit fails.
 
 Design choices, briefly:
 
 - *A hash log instead of stored records.* Account state stays constant in size; the price is the dependence on history (Section 6).
 - *Peeling from the end.* The digest of the first `k` records is exactly the state of the hash chain after `k` appends, so a chunk needs one 32-byte `prefix` and no Merkle path.
 - *Return instead of burn.* A sender's mistake, or a receiver's refusal, does not destroy value.
-- *Returns are not counted against `max_pending`.* Otherwise a full pending log at the sender would block the receiver from cleaning its own.
+- *Returns consume pending slots.* A full source cannot block a recipient's exclusion. The separate authenticated overflow stack holds the same Return, under a different hash domain. The original sender can apply or seal to free space and sign RequeueReturn to pop one authenticated entry into pending. The pop preserves its commitment and metadata. History, owner action and a free slot are needed, with no unconditional time bound.
 - *Deposits cannot be excluded.* A deposit record is `d·G` with a public `d`; it always opens.
 
 The receiver's rule is the heart of the construction: **never apply a log that contains a record you cannot open.** The program cannot enforce it. A client that breaks it loses the opening of its own balance (Section 5.4).
 
 ### 4.6 Withdrawal, identity commitments, modes
 
-`WithdrawPq` moves a public amount `w` out of `available` with a range proof for the remainder. The batched proof context of `solana-zk-sdk` cannot express the identity commitment, so a withdrawal whose remainder is the identity needs no proof, and a transfer whose `C` or remainder is the identity is rejected and retried by the client with fresh randomness (rule S16, [SPEC.md](SPEC.md#s16-the-identity-point-in-a-range-proof-context); Lemma 3).
+`WithdrawPq` moves a public amount `w` out of `available` with a range proof for the remainder. The batched proof context of `solana-zk-sdk` cannot express the identity commitment. A withdrawal with identity remainder needs no proof. If `C` or the transfer remainder is the identity, preparation stops before encapsulation. A retry is a new attempt with a new draw (rule S16, [SPEC.md](SPEC.md#s16-the-identity-point-in-a-range-proof-context), Lemma 3).
 
 The mint has a mode that only moves forward: Active (everything), Grace (no new deposits or transfers; cleaning and withdrawing allowed, including returns), Frozen (nothing). Section 7 explains what the modes are for.
 
@@ -309,9 +314,9 @@ Adv(𝒜) ≤ 2·[ n_w·(Adv_ext(ℬ₁) + 6·Adv_prf(ℬ₂)) + n_k·Adv_prg(�
 
 *Proof sketch.* A sequence of games, starting from the real game with adversarial scheduling.
 
-- **G1.** A sender to an honest account uses the registered key; a different key with the same `Hash(ek)` is a collision of the random oracle.
+- **G1.** Publish the honest public keys together at setup. Count the mandatory digest query for each published key in `q_1` and count the corresponding challenger work in `q_c`. Count each honest transfer preparation in `q_t`, even if the key check or an identity test fails. Abort on a distinct key with the digest of an honest key. The comparison covers all supplied keys and the published keys themselves.
 - **G2.** Replace `PRK` of every honest wallet by a uniform string and the PRF under it and under each of the five subkeys by random functions (A1). Replace the expanded seed of every honest KEM key by fresh coins (A2, generator).
-- **G3.** Blindings `r` of honest transfer attempts are uniform up to `2^-259` each: the random function is evaluated at an input that contains the fresh `rho` (A7). Encapsulation coins are outputs of a random function on inputs that contain `r`, so they are fresh; the nonce is not needed for this. The inputs of the three PRFs are concatenations of fixed-width fields with no digest in between, so two inputs are equal only if all their fields are. The prover's scalars are fresh for the same reason, through `rho_pr`. Honest encapsulations are now ordinary randomized encapsulations.
+- **G3.** Replace each fresh mask by a uniform 512-bit value, XOR with `rho`, then reduce. Use independent proof scalars for indices of first proof requests, at most 260 per proof. Reduction costs at most `ℓ/2^512` per scalar. Couple the random tables until the first repeated input: `rho` and `rho_pr` distinguish ordinary requests except for repeats of hidden 512-bit draws, and fresh `r` values distinguish encapsulation requests except for blinding collisions. On a new transfer the identity checks fail with probability at most `2/ℓ` for uniform `r`. These events are charged in `ε_stat`.
 - **G4.** When an honest key is created, `q_e` encapsulations under it are sampled in advance, and the `i`-th honest encapsulation under that key uses the `i`-th of them. Honest receivers take the shared secret of an honest ciphertext from a table instead of decapsulating. A table entry differs from the decapsulation with probability δ per pre-sampled pair, `n_k·q_e·δ` in all: δ is averaged over key pairs, and the adversary chooses after seeing the keys under which key each encapsulation is made. The spread γ pays for two built ciphertexts under one key that are equal, and for a credit of the adversary that carries a pre-sampled ciphertext before the honest encapsulation with it is built; the game aborts on both.
 - **G5.** For every pre-sampled encapsulation under an honest key, replace `ss` by a uniform value, one at a time. Each step is an IND-CCA game (A2): the reduction embeds the challenge `(ct*, k*)` as the pre-sampled pair and uses `k*` wherever the receiver would use `Decaps(ct*)`. Pre-sampling is what lets it hold `ct*` from the start: a credit of the adversary that carries `ct*` before the honest encapsulation is built has already made the game abort in G4, so the reduction never asks its oracle for `ct*`. It needs the decapsulation oracle to answer `Sync` for credits made by the adversary; these queries are classical and all happen in Phase 1. The factor `n_k` pays for not knowing in advance under which key an encapsulation will be made.
 - **G6.** Replace `KDF(ss, ·)` of each such encapsulation by a random function (A3).
@@ -326,7 +331,7 @@ What the theorem does not give:
 
 - **A7.** The theorem is for working generators. Section 5.7 drops A7.
 - **Forgeries.** The game does not let 𝒜₁ act for an honest account. A version that does would add the unforgeability of Ed25519 for classical adversaries to the hypotheses.
-- **Key compromise.** There is no forward secrecy. A receiver's `IKM` opens every credit it ever received; a sender's `IKM` opens its balance records, hence the amounts it sent.
+- **Key compromise.** There is no forward secrecy. With historic transactions and authenticated account context, `IKM` opens well-formed incoming credits and owner records. A sender can reconstruct a sent opening from adjacent owner records (Section 6.6).
 - **Metadata.** Definition 1 makes the transaction graph, timing, counts and the accept-or-return pattern equal in both worlds. None of it is hidden.
 - **Deposits.** A balance that consists of deposits only has blinding zero and is public until the account sends or receives a transfer.
 
@@ -335,10 +340,10 @@ What the theorem does not give:
 The program moves commitments between buckets and never creates one, except `d·G` in a deposit and `−w·G` in a withdrawal. So, as group elements,
 
 ```text
-Σ over accounts (available + pending.agg + sealed.agg + parked.agg) = (D − W)·G
+Σ over accounts (available + pending.agg + sealed.agg + parked.agg + return_overflow.agg) = (D − W)·G
 ```
 
-where `D` and `W` are the totals deposited and withdrawn. This is an invariant of the code, checked by the state-machine tests ([MEASUREMENTS.md](MEASUREMENTS.md#test-strength)). Soundness is the statement that the same holds for *values*.
+where `D` and `W` are the totals deposited and withdrawn. This is an invariant of the code, checked by the state-machine tests ([MEASUREMENTS.md](MEASUREMENTS.md#test-strength)). Soundness is the statement that the same holds for *values*. After a partial Process only the unprocessed prefix contributes to `sealed.agg`, tracked by the cursor. Its original whole-bucket digest and count remain until completion. RequeueReturn subtracts one commitment from overflow and adds exactly that commitment to pending. Parked value has no spend path.
 
 **Theorem 3.** Under A4 (collision resistance), the second part of A5, and the first part of A6, no 𝒜_cl wins the supply-soundness game (Definition 4), except with probability at most `q_a·Adv_se + Adv_cr + Adv_dl`. Here `q_a` is the number of range proofs in the adversary's transactions, `Adv_se` the advantage against the extractability of the range proof, `Adv_cr` the probability of finding a SHA-256 collision and `Adv_dl` that of computing `log_G H`. The adversary may hold the mint authority, and no assumption on signatures is used: every instruction keeps the invariant below, whoever signs it.
 
@@ -357,7 +362,7 @@ Two consequences. A credit has a value whether or not its ciphertext can be open
 
 **Lemma 3 (S16).** Under A6: (a) if `WithdrawPq` succeeds without a proof, the value of `available` was exactly `w`; (b) the no-proof branch and the client retry rule reveal nothing about hidden amounts.
 
-*Proof sketch.* (a) `P = available − w·G` is the identity. With the known opening `(v, s)` of `available`, `(v − w)·G + s·H = 0`. Either `v = w` and `s = 0`, or the opening yields the discrete logarithm of `H`. (b) Anyone can test `available = w·G` for any `w`; the branch is taken only for balances with blinding zero, which are public. Once an account has accepted or sent a credit with uniform blinding, its balance blinding is uniform and the branch is taken with probability about `2^-252`. The retry rule fires only if `C` or the remainder is the identity, which has the same probability. ∎
+*Proof sketch.* (a) Write `available = v·G + s·H`. The identity branch satisfies `(v − w)·G + s·H = 0`. Classical binding under A6 gives `v = w` and `s = 0` except for its binding error. (b) Testing `available = w·G` requires only public data. For a fresh uniform transfer blinding and fixed pre-state, each of the two identity checks can exclude at most one scalar. Their union costs at most `2/ℓ`. Repeated attempts in Section 5.7 reuse `C` and recompute the public test for the current remainder. ∎
 
 The rejection of an identity remainder in `TransferPq` is covered by a test since v0.2.0.
 
@@ -367,9 +372,9 @@ The rejection of an identity remainder in `TransferPq` is covered by a test sinc
 
 *Proof sketch.* Every link hashes a fixed-width input `tag ‖ digest ‖ C ‖ meta`, so equal outputs with different inputs are collisions. Two sequences of equal length with the same end either agree, start included, or differ in some link, and the last link where they differ gives a collision. The count matters: without it, a suffix of the log folded from an intermediate digest would pass. The genesis binds the account, its incarnation and the bucket number, so records of another bucket cannot be replayed. ∎
 
-Consequences for a dishonest RPC provider. It can withhold records; then the fold does not match and the client makes no progress (Section 6). It cannot make the client accept a wrong record. It can also lie about account state, for example about which of two transactions of the owner was executed. Every value the client takes from state is checked again by the program: the snapshot of the pending log, the sequence number, the range-proof context, and the commitment of the new balance (`exp_available`) in the instructions that have no proof context or may skip it. So a transaction built on a false state fails. A wallet may show a wrong balance until it reaches an honest provider.
+The comparison is against an authenticated snapshot of the correct account, incarnation and bucket. For the remaining sealed prefix compare against the cursor. For the overflow stack verify its own domain and count, replaying automatic pushes and signed pops in order. Supplied history alone establishes neither the authenticity nor the freshness of the reference state. Successful on-chain comparison authenticates the corresponding instruction inputs at execution. Withholding data can still prevent progress.
 
-**[implemented]** The last of these checks is new in v0.3.0. A transaction that failed and its replacement carry the same sequence number, so the sequence number does not identify a balance. A provider could tell the owner that the wrong one of the two had been executed; the owner's next `ApplyPendingPq` was then executed with an owner record computed for a balance that was not on the ledger. No value was lost (part a of Theorem 4 does not depend on the provider), but the stored record and anchor were wrong until the next correct write. A test replays the case: of two withdrawals built for the same sequence number the second is executed, and an `ApplyPendingPq` built as if the first had been is rejected with `AvailableMismatch`, with the account unchanged byte for byte.
+**[implemented]** In v0.3.0 ApplyPendingPq, WithdrawPq and accepting ProcessSealedChunk gained `exp_available` to distinguish transactions with the same sequence but different resulting balances. In v0.3.2 those three also check the owner's signed incarnation. TransferPq already uses `src_inc` and the linked range-proof context. The public sequence-zero record binds the incarnation the program computes at InitAccount. Recovery verifies the record, including the anchor.
 
 **[implemented]** A receiver rebuilds every Transfer record from its transaction alone. `meta` covers the key version the sender used, so a record stays unambiguous if keys rotate (Section 8.3). The transfer instruction carries the incarnation of the source, and the program rejects the transfer unless it equals the incarnation in the source account; the receiver takes it from the instruction and need not read the source account, which may have been closed since. In v0.1.0 the key version was absent from `meta` and the incarnation from the instruction.
 
@@ -379,7 +384,7 @@ Consequences for a dishonest RPC provider. It can withhold records; then the fol
 - (b) Under the assumptions of Theorem 3 in addition, the value in the resulting opening is the value of `available`.
 - (c) Under the second part of A6, the stored owner record is at every time the one that the owner computed for the stored `available`.
 
-*Proof sketch.* `available` and the owner record change only in instructions signed by the owner, and each of these checks the sequence number and advances it, so each is executed at most once. (a) `TransferPq` and `WithdrawPq` subtract commitments the owner chose. `ApplyPendingPq` adds `pending.agg` only if the digest and count equal those the owner signed; the owner signed after opening every record of a sequence that folds to that digest, and by Lemma 4 these are all the records in the sum, whoever supplied them. `ProcessSealedChunk` adds only records the owner marked accepted, which it opened, and their commitments are part of the instruction it signed. Deposits are public. So the owner held an opening of every summand. (b) The owner's opening and the opening that the proof of Theorem 3 maintains are openings of one commitment; by binding they agree. (c) In `TransferPq` the new balance is the commitment `P` of the range-proof context, which the owner proved. In the other three instructions the program compares the new balance with `exp_available`. Either way the instruction is executed only if the balance for which the owner computed the record is the one the program stores. ∎
+*Proof sketch.* An honest owner signs only complete ordered messages with direct program calls and retains each candidate opening before releasing the signature. InitAccount installs the canonical zero opening. (a) TransferPq and WithdrawPq subtract commitments chosen by the owner. ApplyPendingPq checks the signed digest and count. By Lemma 4 the records the owner opened are exactly those added. ProcessSealedChunk adds only individual entries the owner opened and marked accepted. The owner stores candidate openings indexed by the full resulting record and selects the executed one using an authenticated current snapshot. An unavailable snapshot can delay that selection. (b) On the joint success event of (a) and Theorem 3, compare the owner's opening of each credited or debited item with its accounting opening under binding. Signed differences are ordinary integers within the execution bound, so the resulting values agree. (c) Each later owner write checks the signed account context, incarnation, sequence and resulting commitment before storing exactly the signed record. No other instruction changes it. All three parts exclude unauthorized signatures. ∎
 
 Part (a) needs neither discrete logarithms nor the KEM, and it does not depend on what a provider told the owner: the answers only decide what the owner signs. A sender can waste the receiver's time with credits that do not open. It cannot damage the receiver's balance.
 
@@ -405,7 +410,7 @@ coins = PRF(k_es, nonce ‖ mint ‖ src ‖ dst ‖ x ‖ r ‖ Hash(ek_dst) �
 
 **Why.** A generator that repeats or is predictable at encapsulation time would otherwise expose `ss`, and with it the amount, to a classical observer at once. Deriving the coins from a long-term secret and fresh randomness together is the approach of RFC 8937, whose stated goal is output that stays indistinguishable from random if the generator is broken, as long as the private key is unknown [[RFC8937]](#ref-rfc8937). For public-key encryption the idea of hashing the encryption inputs into the coins is studied as hedged encryption [[BBN+]](#ref-bbn), [[BPS]](#ref-bps).
 
-**What it costs in the proof.** Nothing under A7: in game G3 the coins are outputs of a random function on inputs that contain a fresh uniform `r`, which is what a randomized `Encaps` uses. Without A7, see Section 5.7.
+**What it costs in the proof.** Under A7, G3 charges the probability of coincident inputs across distinct instances. Until then the coins are independent random-function outputs. Section 5.7 handles repeated supplied draws.
 
 **Where it departs from the standards.**
 
@@ -415,21 +420,23 @@ coins = PRF(k_es, nonce ‖ mint ‖ src ‖ dst ‖ x ‖ r ‖ Hash(ek_dst) �
 
 This is a deliberate trade: robustness to generator failure, against conformance to the letter of FIPS 203. A deployment that needs conformance can call randomized `Encaps`; it then loses property P2. We recommend keeping the hedge.
 
-**Binding the coins to the key [implemented].** The coin derivation covers `Hash(ek)` and `ek_version`, so the same coins are never used under two encapsulation keys. In v0.1.0 it did not. With one key version per account that could not be exploited: the same coins could meet a different key only if the payment tuple, which includes `dst` and `r`, repeated. With key rotation it could, and for a generic KEM the reuse of coins under two keys has no guarantee.
+**Binding the coins to the key [implemented].** The coin derivation covers `Hash(ek)` and `ek_version`. Distinct registration pairs select distinct inputs. This avoids deterministic coin reuse caused solely by a change of registration. The argument relies on the digest check and allows ordinary random output collisions. v0.1.0 omitted these registration fields.
 
 ### 5.7 Randomness failure
 
-Now drop A7 for an honest sender. The adversary supplies every output of the sender's generator for the transfer and withdrawal attempts of its choice: add to Phase 1 of Definition 2 an oracle `BadRand` that works like `Act` but takes `rho*`, `nonce*` and the prover's `rho_pr*` from the adversary.
+Drop A7 only on selected honest transaction attempts. Add a Phase 1 oracle `BadRand` with the interface of `Act` plus the entire transfer draw `θ = (rho*, nonce*, rho_pr*)` or a withdrawal proof draw `rho_pr*`. Identity withdrawals ignore the draw. The oracle makes one attempt, including any checks and derivations before a failure. A retry counts separately. Wallet initialization still uses independent uniform `IKM`.
 
-A sender without randomness is deterministic. Two attempts with the same inputs produce the same credit, and anyone sees that they are equal, hence that their amounts are equal. No construction avoids this, so the definition has to allow for it. Two schedules are publicly equivalent for this game if they satisfy Definition 1 and, in addition, any two `BadRand` transfers of one account with the same `out_counter`, receiver, `rho*` and `nonce*` have equal amounts in `S₀` exactly when they have equal amounts in `S₁`.
+A transfer from one wallet is indexed by the credit key `(mint, src, out_counter, dst, x, θ)`. Two schedules must meet Definition 1 and preserve amount equality between every pair of `BadRand` transfers of one account with the same `out_counter`, receiver and entire `θ`. They therefore induce the same partition into credit keys. The receiver has a fixed authenticated encapsulation key and version for credit equality. If registration changes, distinguish the encapsulations by registered key and version.
 
-The blinding is `r = reduce(rho ⊕ PRF(k_r, mint ‖ src ‖ out_counter ‖ dst ‖ x ‖ nonce ‖ rho))`. The counter grows with every successful transfer of the account. The prover's scalars are `PRF(k_pr, context ‖ witness ‖ rho_pr ‖ i)` ([SPEC.md](SPEC.md#range-proof-prover)). Every input is a concatenation of fixed-width fields; none of them is hashed before it enters the PRF.
+The client computes `r = reduce64(rho XOR PRF(k_r, "pedx1/r", mint ‖ src ‖ u64(out_counter) ‖ dst ‖ u64(x) ‖ nonce ‖ rho ‖ rho_pr, 64))`. The 256 bytes following the tag encode the credit key in a fixed order. The counter increments on successful execution only. The transfer prover uses the same `rho_pr`. Its PRF input after the tag is `context ‖ witness ‖ rho_pr ‖ u32(i)` ([SPEC.md](SPEC.md#range-proof-prover)). The wallet selects the PRF in each case.
 
-**Theorem 2.** Under A1–A4, the first part of A5 and the first part of A6, PedKEM is IND-HNDL secure with `BadRand`: the bound of Theorem 1 holds with `(q_t² + q_p²)/2^514` added to `ε_stat`. The term `Adv_dl` is zero if no honest transaction is delayed or fails and the adversary supplies no `rho_pr*` twice. Attempts that agree in `out_counter`, receiver, amount, `rho*` and `nonce*` produce the same credit, and this equality is visible.
+**Theorem 2.** Under A1–A4, the first part of A5 and the first part of A6, PedKEM is IND-HNDL secure with `BadRand`: the bound of Theorem 1 holds with `(q_t² + q_p²)/2^514` added to `ε_stat`. The term `Adv_dl` is zero if no honest transaction is delayed or fails and the adversary supplies no `rho_pr*` twice. Attempts of one account that agree in `out_counter`, receiver, amount, `rho*`, `nonce*` and `rho_pr*` produce the same credit, and this equality is visible.
 
-*Proof sketch.* After game G2 the blinding of a `BadRand` attempt is the XOR of a known value and a random-function output. The input of that function is new unless counter, receiver, amount, `nonce*` and `rho*` all repeat: the fields enter directly, so different fields are different points of the function. The only other loss is that a supplied `rho*` or `rho_pr*` equals the secret one of an attempt with a working generator, `(q_t² + q_p²)/2^514` in all. If they repeat, so do the blinding, the coins and hence the whole credit, and by the condition on schedules this happens in both worlds or in neither. If the input is new, `r` is uniform, the coin derivation has a new input because it covers `r`, and the prover's scalars have a new input because the witness contains `r`. From there the attempt is distributed as an attempt with a working generator, and the games of Theorem 1 apply to credits instead of attempts, with commitments hidden computationally (A1). A proof repeats exactly when its context, its witness and `rho_pr*` repeat; without two openings of one commitment (A6) this depends on public values only. Two proofs with one context and one `rho_pr*` but different witnesses would give such two openings; this is why `Adv_dl` is not zero when `rho_pr*` is supplied twice, even if every transaction executes at once. ∎
+*Proof sketch.* After G2 use tables per wallet. A new credit key gets one uniform masked value before reduction. Reuse it on every repeat, including after an identity failure, and recheck the remainder against current state. Only a new instance incurs the fresh identity bound. A first encapsulation under a given registration gets independent coins, cached with its credit for this instance, except for the blinding collisions charged in G3. Repeated proofs use a separate table indexed by `(wallet, context, witness, rho_pr)`. Under A6 a repeat of `(wallet, context, rho_pr)` cannot use two different valid witnesses except for the same classical binding event as in Theorem 1. Apply A5 on first proof requests only.
 
-**Direct inputs [implemented].** Up to v0.3.0 the three PRFs received part of their input through an inner SHA-256 digest: `Hash(dst ‖ x ‖ nonce)` for `r`, a digest of the payment, `r` and the key for the coins, and `Hash(context ‖ witness)` for the prover's scalars. Two different inputs of the sender then give the same PRF input whenever their digests collide, and an adversary that chooses the generator's output can look for such a collision with its own classical queries. For the blinding this is an attack: with about `2^128` queries it finds `(x, nonce) ≠ (x', nonce')` with `x ≠ x'` and equal digests for one receiver, and two `BadRand` transfers with one counter and one `rho*` then get the same `r`, so `C₁ − C₂ = (x − x')·G` while the credit keys differ in both worlds. The term `(q_t² + q_p²)/2^256` that v0.3.0 stated did not count these queries; a proof for those formats needs `((q_1 + q_t)² + (q_1 + q_p)²)/2^256`. The digests protected nothing: every field already has a fixed width, and HKDF-Expand takes inputs of any length. v0.3.1 passes the fields directly, removes the three digest tags, and the term becomes `(q_t² + q_p²)/2^514`, independent of the adversary's queries.
+For the additional term, use a comparison experiment with private labels for ordinary draws. Generate its outputs independently of the labels until tables would disagree, and test label equality afterwards. For each 512-bit stream the complete path of that experiment selects at most `a·b ≤ q²/4` mixed pairs of ordinary and supplied draws. Each matches with probability `2^-512`. Ordinary pairs are covered by G3. Apply the mixed bound once with `q_t` and once with `q_p`. This accounts for the first possible disagreement even for adaptive schedules. Subsequent games use one record for each distinct encapsulation, and at most one proof sample per proof key. The public partition and all deterministic failure checks coincide in both worlds. ∎
+
+**Direct inputs [implemented].** v0.3.1 replaced three inner digests with the fixed-width PRF inputs of the blinding, encapsulation coins and prover scalars. v0.3.2 also includes `rho_pr` directly in the blinding mask. The full transfer draw now determines the same equality classes in the schedule condition and in the blinding table. No digest comparison is required for this step.
 
 The measured negative variants show the hedges doing work: with a repeated `rho` and no hedge the blindings cancel, and with coins derived from the nonce alone the ciphertext repeats ([MEASUREMENTS.md](MEASUREMENTS.md#h7-and-negative-variants)).
 
@@ -440,7 +447,7 @@ The measured negative variants show the hedges doing work: with a repeated `rho`
 
 ### 5.8 Owner record and mask reuse
 
-The owner record has no authentication tag. It needs none for the properties above: only the owner can write it, and a reader checks the opening against `available`, which the program maintains. A wrong record is detected, not believed. What a wrong record costs is recovery: an owner that wrote a bad `ae` and lost its local state cannot recover the balance from the chain. Since v0.3.0 the program makes sure that the record was computed for the balance it stores (Theorem 4, part c), so a wrong record can only come from a faulty client, not from a provider that misled a correct one.
+The owner checks the opening against `available` and verifies its anchor after reading an authenticated snapshot. A faulty owner that wrote a bad `ae` and lost local state cannot necessarily recover its balance. The program checks the signed context and commitment as described in Section 5.4.
 
 The mask must not repeat for two different openings. The implemented mask is a PRF output over `(mint, account, incarnation, seq, C_new)`. A sequence number can be reused — a failed transaction and its replacement both carry `seq + 1` and both are public — which is why the commitment is part of the input ([MEASUREMENTS.md](MEASUREMENTS.md#h7-and-negative-variants), H7).
 
@@ -468,11 +475,11 @@ On devnet, a client of release v0.1.0 recovered and opened 200 of 200 pending cr
 
 ### 6.2 Flooding
 
-`max_pending` limits the Deposit and Transfer records in the pending log. An adversary can fill it; honest senders then get `PendingFull` until the owner seals. A junk credit needs no value: any amount, including zero, with a ciphertext that does not open will do. What it costs the adversary is one transaction per record, each with a range proof.
+`max_pending` limits all pending records, including Returns. An adversary can fill the log. Honest senders then get `PendingFull` until the owner applies or seals. Even a zero-valued credit can be junk if its ciphertext does not open.
 
-The owner's answer is `SealPending`, which empties the pending log in one instruction, followed by chunked processing. The measured ratio is the defence: one receiver transaction returns the records of 27 different sources, whether or not it also seals, at 2,589 compute units per returned record, while each junk credit is one sender transaction of 204,317 compute units ([MEASUREMENTS.md](MEASUREMENTS.md#h5-chunk-capacity-and-cost)). The adversary pays 27 transactions for each one of the receiver's. Its junk also comes back to it, so the receiver holds nothing of the adversary's afterwards.
+A receiver can seal and then process in chunks. The [H5 measurements](MEASUREMENTS.md#h5-chunk-capacity-and-cost) cover a particular case with distinct live sources. Mixed accept/exclude chunks have different encodings and a full source takes a different execution path. The result does not guarantee one transaction for every bucket.
 
-Two limits. `max_pending` bounds only Deposit and Transfer records: `InitAccount` accepts values from 1 to 256 (Section 8.6), and Returns are not counted. And sealing requires the previous sealed bucket to be finished, so an owner that leaves a sealed bucket half processed cannot seal again until it completes it.
+`InitAccount` accepts limits from 1 to 256. Sealing requires the previous sealed bucket to be finished. The pending bound does not cap the overflow or parked history. Each has a checked 64-bit count.
 
 ### 6.3 The Apply race
 
@@ -486,7 +493,7 @@ The fold check needs every record of a bucket. If the transaction of a single re
 
 This is the main open liveness problem. An adversary cannot cause it through the protocol; a provider that loses or withholds data can. Options, all **[proposed]** and none implemented:
 
-1. *Recommendation: a record window on chain.* Keep, for the records of the pending and sealed buckets, the 105 bytes that an exclusion needs (`C`, kind, source, source incarnation, `rest`) in account data, in a ring sized by `max_pending`. Then any record can be returned without history, and history is needed only to *accept*. Cost: account size and rent grow linearly in `max_pending`; `TransferPq` writes 105 more bytes. Returns, which are not counted in `max_pending`, need their own bound or a separate window.
+1. *Recommendation: a record window on chain.* Keep, for the records of the pending and sealed buckets, the 105 bytes that an exclusion needs (`C`, kind, source, source incarnation, `rest`) in account data, in a ring sized by `max_pending`. Then any record can be returned without history, and history is needed only to *accept*. Cost: account size and rent grow linearly in `max_pending`; `TransferPq` writes 105 more bytes. Overflow returns outside pending need a separate window.
 2. *Alternative: slot hints.* Store the slot of each pending record, or of the first and last. This does not remove the dependence on history; it turns a per-address index query into block fetches by slot, which archives serve more reliably, and it bounds the search under history spam (Section 6.5).
 3. *Alternative: sender redundancy.* Require senders to keep the record and hand it to the receiver off chain on request. No protocol change, but the receiver depends on a party that may be the adversary.
 
@@ -498,9 +505,9 @@ Mitigation **[proposed]**: the slot hints of Section 6.4, option 2, or an indexe
 
 ### 6.6 What a sender must keep
 
-A returned credit arrives in the sender's pending log as `(C, meta)` only. To take it back the sender must open `C`, and the Return record does not carry the opening.
+A returned credit arrives in the sender's pending log or return overflow stack as `(C, meta)` only. Its original sender must retain the opening until final acceptance. RequeueReturn requires the predecessor digest, commitment and metadata of the top stack entry. The client reconstructs these from successful execution history. An older entry can be delayed by newer pushes.
 
-The blinding `r` depends on fresh randomness `rho`, which is not stored, so `r` cannot be recomputed from `IKM`. The sender has two sources ([SPEC.md](SPEC.md#client-requirements)): its own copy of `(x, r)`, or the difference between the openings in its owner records before and after the transfer. The record before the transfer was overwritten in account state by the record after it, so the second source is the sender's own transaction history.
+The sender cannot derive an outgoing blinding `r` from `IKM` and the public transfer fields alone after erasing `rho` and `rho_pr`. It must retain `(x, r)` or preserve access to the transaction history that gives the opening ([SPEC.md](SPEC.md#client-requirements)). For the latter, recover and verify the adjacent owner records immediately before and after the successful debit in the same account incarnation, starting from `(0, 0)` at initialization. Subtract the openings and check the result against the original credit commitment. Current state alone overwrites the earlier record.
 
 A sender that can do neither must exclude the Return. It is then parked in the sender's account, and the prototype has no instruction that moves a parked credit (Section 8.5). So a sender that loses both its local state and access to its history loses the value of the credits that are returned to it.
 
@@ -508,11 +515,11 @@ Other consequences of returning:
 
 - A transfer is final for the sender only once the receiver has accepted it. Until then the receiver can send it back. Applications that treat a transfer as payment must wait for acceptance, which is visible on chain.
 - A receiver cannot create more Returns than it received credits, and a Return cannot be returned again, so returning gives no amplification.
-- A Return whose source account was closed, or closed and re-created, is parked at the receiver.
+- When the original source is closed or recreated under a different incarnation, the excluded Transfer is parked at the receiver. No Return is created.
 
 ### 6.7 Incarnations
 
-The incarnation of an account is derived from its address and the slot of `InitAccount`. It lets the program tell an account from a later account at the same address, whose owner may hold another key. Since v0.2.0 the owner record covers it as well, so a later account at the same address under the same `IKM` does not repeat masks or salts. Closing and re-creating an account within one slot would give the same incarnation. The prototype has no close instruction, so this cannot happen in it; an integration that can close accounts must choose a source that changes with every creation (Section 8.8). The failure would be a Return delivered to an account that cannot open it, which that account can exclude; it is a nuisance, not a loss of soundness.
+An account incarnation is the 64-bit prefix of a hash of its address and InitAccount slot. The slot can repeat for same-slot creations and a truncated hash can collide. The prototype has no close instruction. A system supporting address reuse must enforce a fresh incarnation under each creation, both for return routing and to prevent a signed update from an old lifetime from matching the new one (Section 8.8).
 
 ## 7. Migration and Q-day
 
@@ -529,7 +536,7 @@ The only defence is to stop accepting discrete-log evidence *before* that moment
 | Mode | Purpose | Allowed |
 | --- | --- | --- |
 | Active | normal operation | everything |
-| Grace | wind-down | apply, seal, process (including returns), withdraw |
+| Grace | wind-down | apply, seal, process (including returns), requeue, withdraw |
 | Frozen | discrete-log evidence no longer accepted | changing the mode only |
 
 Returns stay allowed in Grace because a Return creates no value; without it a receiver could not clean a poisoned pending log during wind-down.
@@ -538,9 +545,9 @@ Returns stay allowed in Grace because a Return creates no value; without it a re
 
 ### 7.3 What the anchors give
 
-**[implemented]** Every owner instruction that changes `available` stores `A = Hash(tag ‖ mint ‖ account ‖ incarnation ‖ seq ‖ b ‖ r_b ‖ salt)`. Every credit carries `a = Hash(tag ‖ dst ‖ C ‖ x ‖ r ‖ s_c)`. The program stores `A` and hashes `a` into the log. It checks neither.
+**[implemented]** Every owner instruction that changes `available` stores `A = Hash(tag ‖ mint ‖ account ‖ incarnation ‖ seq ‖ b ‖ r_b ‖ salt)`. Every credit carries `a = Hash(tag ‖ dst ‖ C ‖ x ‖ r ‖ s_c)`. The program stores `A` and hashes `a` into the log. It checks neither. The sequence-zero owner record is the exception. InitAccount computes its public anchor using the canonical zero opening and zero salt.
 
-**[proposed]** After Frozen, a balance is claimed by revealing the preimage of its anchor: `MigrateWithAnchor{b, r_b, salt}` checks `A` against the stored anchor and sequence number and releases `b`. Pending, sealed and parked credits are claimed record by record against the hash log, a Transfer or Return by the preimage of `a`, a Deposit by its public amount. The claim is transparent: the amount becomes public at that point. A private migration would need a post-quantum zero-knowledge proof of knowledge of the preimage; that is outside this work. None of these instructions exists in the prototype. Only the anchor formats are fixed now, because they cannot be added to past transactions.
+**[proposed]** After Frozen, a balance could be claimed by revealing a preimage of its anchor and checking the opening. Such a claim would reveal the amount. A migration would need distinct handling of the remaining sealed prefix, pending, parked and overflow records. A Return binds the original transfer metadata and may lack a usable credit-anchor preimage. This sketch supplies no procedure for those claims or authorization and replay protection. No migration instruction exists in the prototype.
 
 **Theorem 5 (anchor binding) [for the proposed mechanism].** Consider a two-phase adversary. In Phase 1 it is an 𝒜_cl and interacts with the system until the mint is Frozen. In Phase 2 it is quantum and outputs, for some account, a triple `(b′, r′, salt′)` that hashes to the stored anchor `A` and satisfies `available = Com(b′; r′)`. Under A4, A5 and A6 (the latter two for Phase 1 only), `b′` equals the value of `available`, except with negligible probability.
 
@@ -566,12 +573,12 @@ Their work concerns soundness. Confidentiality against HNDL is a separate matter
 For the proposed claims an honest owner needs:
 
 - `IKM`. From it and the account state come `b`, `r_b` (through `ae`) and `salt`.
-- For credits not yet applied when the mint freezes: their transactions, to recover `x`, `r` and `s_c`. The dependence on history of Section 6 applies.
+- For incoming transfers not yet applied: the original transaction and the matching decapsulation material to recover `x`, `r` and `s_c`. For a Return, follow `meta_orig` to the original destination, key and version. A sender also needs the credit anchor salt or the data to reproduce it. A retained opening alone does not authorize migration. The dependence on history of Section 6 applies.
 - A way to authorize the claim after Ed25519 is broken (Section 7.3).
 
 ### 7.5 What is written off
 
-Credits that nobody can open — junk, and parked credits whose sender is gone — have no claimant. After Frozen they stay in the commitment sums and can never be withdrawn. Because deposits and withdrawals are public, the written-off amount is the difference between what was deposited and what is ever claimed. It is not known in advance to anyone.
+Credits that nobody can open — junk, and parked credits whose sender is gone — have no claimant. After Frozen they stay in the commitment sums and can never be withdrawn. Because deposits and withdrawals are public, funds remaining at freeze are deposits less withdrawals. Subtract post-freeze payouts once to determine the unsettled amount. It is not known in advance to anyone.
 
 Moving existing Token-2022 confidential balances into PedKEM before Q-day is not designed here. Their history remains exposed to HNDL whatever is done later.
 
@@ -589,11 +596,11 @@ The account stores `Hash(ek)` and `ek_version`. A sender needs the 1,216-byte `e
 
 ### 8.2 Where IKM comes from
 
-- *Recommendation.* Use the wallet-level derivation that Token-2022 clients are standardizing: the owner signs a fixed message once, and all confidential keys derive from that signature [[SOL-CT]](#ref-sol-ct), [[SOL-KD]](#ref-sol-kd). PedKEM takes the signature as `IKM` under its own root label, so its keys are separated from the ElGamal and AES keys derived from the same signature.
-- *Why this survives HNDL.* A deterministic Ed25519 signature depends on the secret nonce prefix of the expanded private key, not only on the signing scalar. An adversary that later recovers the scalar from the public key still cannot recompute the signature. This relies on the signer being deterministic in the way Ed25519 is specified, on the signature never being revealed (wallets are asked to refuse to sign that message for applications [[SOL-CT]](#ref-sol-ct)), and on SHA-512 with a secret prefix being a PRF. It is an assumption about wallets, not something PedKEM can check.
-- *The entropy requirement* **[implemented]**. SPEC.md requires `IKM` to have at least 250 bits of min-entropy, given all public data and the discrete logarithm of every public key of the wallet ([SPEC.md](SPEC.md#keys)). v0.1.0 asked for 256 bits of entropy, which a signature cannot carry: it is determined by its nonce, a scalar modulo ℓ ≈ 2^252 [[RFC9496]](#ref-rfc9496).
-- *Alternative.* An independent 64-byte secret from the wallet seed. Needed for signers that are not deterministic or cannot keep a signature secret; the price is a second derivation standard.
-- *Consequence.* One `IKM` per wallet means one KEM key across all mints and accounts of the wallet. Accounts of one owner are linkable anyway, by the owner field.
+- *Wallet profile.* Generate an independent 64-byte wallet secret with `RootKeys::sample_ikm`, back it up securely and pass it to `RootKeys::derive` for both creation and recovery. The API checks the length. It cannot check how the secret was generated.
+- *Assumption.* A1 models that draw as uniform and independent of signing keys and other wallet secrets. The fixed public salt in Extract needs the separate pseudorandomness assumption in A1. `BadRand` applies only after setup.
+- *Other wallets.* The earlier profile specified a min-entropy threshold. That condition alone does not imply the distribution assumed by A1. A signature-based wallet interface [[SOL-CT]](#ref-sol-ct), [[SOL-KD]](#ref-sol-kd) would need a separate argument for its particular source and signing behavior.
+- *Fixtures.* Fixed inputs in tests and reproducible experiments are outside the wallet profile.
+- *Consequence.* Accounts sharing an `IKM` and `ek_version` use the same KEM key pair across mints. The public owner field already links accounts of the same owner.
 
 ### 8.3 Key rotation
 
@@ -605,24 +612,24 @@ Not implemented: `ek_version` is fixed at `InitAccount`.
 
 ### 8.4 Recoverability of r
 
-`r` cannot be recomputed from `IKM`, because it depends on unstored randomness (Section 6.6).
+The secret `IKM` alone cannot reproduce the transfer draw after erasure (Section 6.6).
 
-- *Recommendation.* Keep it. The hedge is what makes a generator failure survivable (Theorem 2), and a sender can reopen a returned credit from its own history. State the obligation in wallet guidance.
-- *Alternative.* Derive `r` from the PRF alone. The sender could then recompute `r` from `IKM` and the transfer's public fields, but would still need `x`, and a repeated counter after a state rollback would repeat `r` for different amounts. We do not recommend it.
+- *Recommendation.* Keep each opening until its credit is resolved. Recovery from history requires authenticated access to both adjacent owner records.
+- *Trade-off.* A derivation from public fields and `IKM` would give different repeat behavior and would require a separate security argument.
 
 ### 8.5 Parked credits
 
 The prototype parks and never unparks.
 
 - *Recommendation.* One owner instruction, shaped like `ProcessSealedChunk` over the parked log, with two outcomes per record: *accept* (the owner can now open it — the case of a sender that recovered its state), or *return to the account now at `src`*, allowed only with that account owner's signature, since it must be able to open what it receives. What remains at Frozen is written off (Section 7.5).
-- *Alternative.* No exit; parked value is burnt. This is the prototype's behaviour and the simplest to reason about. The loss falls on senders that closed an account with a transfer in flight or lost their state.
+- *Implemented alternative.* No exit. Parked value remains counted, but the prototype has no instruction to spend or recover it.
 
 ### 8.6 Bounds on max_pending
 
 **[implemented]** `InitAccount` accepts `1 ≤ max_pending ≤ 256` and rejects any other value (`MaxPendingRange`). v0.1.0 accepted any value.
 
 - *The upper end.* It bounds what a receiver must fetch and what a record window (Section 6.4) would cost. 256 is the prototype's choice; it is the value of the devnet receiver in the measurements ([devnet/PROTOCOL.md](devnet/PROTOCOL.md#setup-once)). An integration should set it with wallet developers.
-- *Default* **[proposed]**. We suggest 27, the number of records from distinct sources that one Seal-and-Process transaction can return ([MEASUREMENTS.md](MEASUREMENTS.md#h5-chunk-capacity-and-cost)): a full bucket of junk is then cleared in one transaction.
+- *Default* **[proposed]**. The [H5 measurements](MEASUREMENTS.md#h5-chunk-capacity-and-cost) give a reference for sizing a bucket of transfers from distinct live sources. A wallet must allow multiple transactions for other record mixes.
 - *Alternative.* Owner-chosen without a program bound, as with the existing pending-credit counter of Token-2022 [[SOL-CT]](#ref-sol-ct).
 
 ### 8.7 Transfers to oneself
@@ -650,21 +657,21 @@ All figures are from [MEASUREMENTS.md](MEASUREMENTS.md), on the prototype with m
 
 | | Measured |
 | --- | --- |
-| Account state | 456 bytes |
+| Account state | 528 bytes |
 | Transfer: instruction data | 1,333 bytes |
 | Transfer: whole v1 transaction with the range proof | 2,685 bytes of 4,096 |
-| Transfer: compute | 204,317 CU, of which 200,000 are the native range proof |
-| Apply | 1,763 CU |
-| Seal | 1,094 CU |
-| Process, per accepted record (marginal) | 875.1 CU |
-| Process, per returned record (marginal) | 2,589.1 CU |
-| Records from distinct sources per Process transaction | 27, with or without Seal |
-| Withdraw with proof / full withdrawal without | 115,466 CU / 3,861 CU |
+| Transfer: compute | 204,307 CU, of which 200,000 are the native range proof |
+| Apply | 1,773 CU |
+| Seal | 1,102 CU |
+| Process, per accepted record (marginal) | 880.1 CU |
+| Process, per returned record (marginal) | 2,618.1 CU |
+| Returns to distinct live sources per Process transaction | 27, with or without Seal |
+| Withdraw with proof / full withdrawal without | 115,479 CU / 3,865 CU |
 | X-Wing encapsulation + decapsulation, client | 0.514 ms p50 native; 0.829 ms p50 WASM under Node.js (timing, not enforced) |
 
-The cost of the construction, relative to a transfer that carries only a commitment and a range proof, is the 1,120-byte ciphertext and the program's own hashing and point arithmetic, the difference between the two compute figures of the transfer. The range proof dominates compute. The price of having no ciphertext-validity proof is paid only when something is excluded, and then by the receiver, at the rate above.
+The cost of the construction, relative to a transfer that carries only a commitment and a range proof, is the 1,120-byte ciphertext and the program's own hashing and point arithmetic, the difference between the two compute figures of the transfer. The range proof dominates compute. Honest receivers reconstruct the log and pay for acceptance. Exclusion requires extra work, and a source receiving a return into overflow has to requeue it.
 
-Not measured: a comparison with today's Token-2022 confidential transfer on the same footing; anything on mainnet-beta; a browser.
+The Token-2022 figures use the released token program. The mock has different account checks. The client timings are historical, with no browser benchmark.
 
 ## 10. Related work and novelty
 
@@ -672,16 +679,16 @@ Not measured: a comparison with today's Token-2022 confidential transfer on the 
 
 Zether keeps encrypted balances in an account-based smart contract and deals with front-running and replay [[ZETHER]](#ref-zether). PGC builds a confidential payment system with auditability on twisted ElGamal [[PGC]](#ref-pgc). Token-2022 confidential transfers likewise encrypt amounts under ElGamal keys [[SOL-CT]](#ref-sol-ct). In all three the amounts are encrypted under discrete-log assumptions, so all three are exposed to HNDL. Token-2022 already has the pending/available split and an apply step; PedKEM reuses that structure and changes what is stored and what is proved.
 
-PriDe CT builds on Anonymous Zether and adds forward secrecy: it protects past amounts against a later compromise of a receiver's key by evolving ElGamal keys with updatable public-key encryption under the decisional Diffie–Hellman assumption, and it keeps a zero-knowledge proof that each ciphertext is well formed [[PRIDE]](#ref-pride). Its confidentiality still rests on discrete-log-type assumptions. PedKEM targets an adversary that later computes discrete logarithms: it has no discrete-log ciphertext and no validity proof, and makes an unopenable credit harmless through the pending log.
+The PriDeFUL CT variant of PriDe CT builds on Anonymous Zether and adds forward secrecy: it protects past amounts against a later compromise of a receiver's key by evolving ElGamal keys with updatable public-key encryption under the decisional Diffie–Hellman assumption, and it keeps a zero-knowledge proof that each ciphertext is well formed [[PRIDE]](#ref-pride). Its confidentiality still rests on discrete-log-type assumptions. PedKEM targets an adversary that later computes discrete logarithms: it has no discrete-log ciphertext and no validity proof, and makes an unopenable credit harmless through the pending log.
 
 ### 10.2 Post-quantum confidentiality elsewhere
 
 - **Zcash.** A long-standing proposal makes note encryption hybrid, adding Kyber-768 to the existing Diffie–Hellman encryption [[ZEC-6121]](#ref-zec6121). The Ironwood design derives commitment randomness from the note contents so that a note can be recovered if the curve is broken; its stated concern is supply integrity [[ZEC-QR]](#ref-zec-qr).
 - **Monero.** A post-quantum turnstile is proposed for Carrot outputs, with amount openings bound through hash-based derivations and inspired by switch commitments; it uses no post-quantum KEM [[XMR-PQ]](#ref-xmr-pq).
 - **Qurrency** is a UTXO-based platform designed against HNDL with an auditing mechanism [[QUR]](#ref-qur).
-- **MatRiCT** is a RingCT protocol built entirely on module-lattice assumptions [[MATRICT]](#ref-matrict). It gives post-quantum soundness as well, in another cost class and data model.
+- **MatRiCT** is a RingCT protocol built entirely on module-lattice assumptions [[MATRICT]](#ref-matrict). Its lattice basis alone does not establish security in the quantum random oracle model.
 
-These are note or output models. A note with a bad ciphertext is one unspendable note; it does not contaminate anything else, so a hybrid KEM can be added to note encryption without further machinery. In an account model the chain sums incoming commitments into one balance, and a bad ciphertext would cost the receiver the whole balance. That is the problem Section 4.5 solves, and we have not found it treated elsewhere. We state this as the result of our search, not as a proven absence.
+In a note system, an invalid delivery can leave one output unspendable. Aggregation into a single spendable account can affect the old balance too. [Exonum](https://bitfury.com/content/downloads/building-a-private-currency-service-using-exonum-002.pdf) addresses the latter problem by per-transfer acceptance and timeout. [Fomenko](https://opencryptology.org/2025/1194/versions/20260428T172000Z.pdf) studies verifiable encryption of the amount. PedKEM uses an aggregate log with one Apply or explicit suffix processing. Inaction never triggers a timeout payment.
 
 ### 10.3 Switch commitments
 
@@ -695,15 +702,9 @@ See Section 7.3 for [[RM]](#ref-rm) and [[HRR]](#ref-hrr). The authors of [[HRR]
 - **Variant (B): pre-committed masks for an auditor.** To give an auditor a checkable ciphertext without a KEM proof, the program can check `C + M = e_x·G + e_r·H` against a mask commitment `M` that the auditor approved in advance. After a discrete-log break the adversary knows the logarithm of every published point, so a linearly committed mask can be used only as often as Lemma 2 allows: once per index for a constant mask, `d + 1` times for degree `d`. The design therefore needs on-chain reservation of mask indices and an auditor that is online to approve chains. It is not implemented and not claimed. Its place is here because Lemma 2 and its test remain in the repository.
 - **Records on chain.** Storing each pending record removes the dependence on history and makes account size grow with traffic. Section 6.4 proposes a bounded form of it.
 
-### 10.5 Novelty
+### 10.5 Scope of the contribution
 
-Not new: Pedersen commitments with the opening sent through a KEM; hybrid KEMs; hedged randomness; hash anchors next to commitments.
-
-New, to our knowledge:
-
-1. Receiver-side acceptance in an account model as a replacement for a ciphertext-validity proof: a pending hash log, sealing, and chunked exclusion that returns credits to their senders, with constant account state.
-2. The analysis of that mechanism: receiver protection that needs only collision resistance and the client rule (Theorem 4), and the treatment of the public accept-or-return decision as a chosen-ciphertext oracle (Section 5.5).
-3. An implementation on Solana and its measured cost, including the cost asymmetry between flooding and cleaning.
+The proposed combination is a fixed-size account extension with authenticated suffixes, selective returns to live sources, and a confidentiality model that exposes receiver decisions. Receiver protection requires the signing and retention rules in addition to the cryptographic assumptions. The prototype measures this combination on Solana mock accounts.
 
 ## 11. Limitations and open problems
 
@@ -711,7 +712,7 @@ New, to our knowledge:
 
 1. No post-quantum soundness. Section 7 is a plan, not a mechanism.
 2. Confidentiality of amounts only. Addresses, graph, timing, deposit and withdrawal amounts and the accept-or-return pattern are public.
-3. No forward secrecy; one `IKM` opens a wallet's whole history.
+3. No forward secrecy. Disclosure of `IKM` exposes historical well-formed incoming credits and owner records available to the observer.
 4. Safety of a receiver depends on its client never applying an unopened record. The program cannot enforce it.
 5. Progress depends on transaction history (Section 6).
 6. No auditor, no fees, no key rotation, no exit from parked.
@@ -738,7 +739,7 @@ New, to our knowledge:
 
 ## Appendix A. Code changes
 
-The changes that this analysis asked of the code. Items marked **[implemented]** are in release v0.3.1; the others are **[proposed]**. A.15 and A.16 are new in v0.3.1, A.8, A.13 and A.14 in v0.3.0, the other implemented items date from v0.2.0. "Vectors" means [`pedx-protocol.txt`](pedx-core/vectors/pedx-protocol.txt) and the independent re-derivation in [`scripts/verify-spec.py`](scripts/verify-spec.py); "baselines" means the compute-unit and size files under [`pedx-tests/baselines`](pedx-tests/baselines). The protocol label `pedx1` is the same in every release; the releases are told apart by their git tags ([SPEC.md](SPEC.md#versions)).
+The changes that this analysis asked of the code. Items marked **[implemented]** are in release v0.3.2. The others are **[proposed]**. A.17–A.19 are new in v0.3.2, A.15 and A.16 in v0.3.1, A.8, A.13 and A.14 in v0.3.0, the other implemented items date from v0.2.0. "Vectors" means [`pedx-protocol.txt`](pedx-core/vectors/pedx-protocol.txt) and the independent re-derivation in [`scripts/verify-spec.py`](scripts/verify-spec.py); "baselines" means the compute-unit and size files under [`pedx-tests/baselines`](pedx-tests/baselines). The protocol label `pedx1` is the same in every release; the releases are told apart by their git tags ([SPEC.md](SPEC.md#versions)).
 
 | | Status | Change | Why | What it touches |
 | --- | --- | --- | --- | --- |
@@ -753,15 +754,18 @@ The changes that this analysis asked of the code. Items marked **[implemented]**
 | A.8 | **[implemented]** | A hedged range-proof prover in the client: the blinding scalars are PRF outputs under the new subkey `k_pr` over the proof context, the witness and fresh randomness | with a failed generator the SDK prover revealed the amounts through the proof (Section 5.7) | client only; key vectors; proofs verify under the native program as before; no on-chain change |
 | A.8 | **[proposed]** | The same as an interface of `solana-zk-sdk` that takes the prover's randomness from the caller | the port maintained with the client becomes unnecessary | upstream |
 | A.9 | **[implemented]** | Domain tags on both hashes of `rest_Transfer` (`pedx1/transfer`, `pedx1/transfer-body`). v0.2.0 also tagged the inner hashes of `r` and `eseed` (`pedx1/r-digest`, `pedx1/eseed-digest`); A.15 removes those hashes | uniform domain separation; no attack was known, the inputs had distinct fixed lengths | client, and program for `rest_Transfer`; vectors |
-| A.10 | **[implemented]** | SPEC.md states the entropy requirement on `IKM` as min-entropy (Section 8.2) | a signature-derived `IKM` cannot meet "at least 256 bits" literally | text only |
+| A.10 | **[superseded by A.17]** | The earlier wallet profile specified a min-entropy requirement on `IKM` (Section 8.2) | A1 needs an explicit source distribution | text only |
 | A.11 | **[proposed]** | A record window or slot hints in account state | Sections 6.4 and 6.5 | account layout and size, `TransferPq` and `ProcessSealedChunk`; all baselines |
 | A.12 | **[proposed]** | An instruction that processes the parked log | Section 8.5 | program; new instruction and tests |
 | A.13 | **[implemented]** | The PRF input of `r` covers `rho` | two attempts that differed only in `rho` had blindings with a known relation, which revealed the amount (Section 5.7) | client only; vectors from `r` on; a test that the blindings for the pair `rho`, `¬rho` do not sum to the constant `(2^512 − 1) mod ℓ`, which is the same as `C₁ + C₂` not revealing `2x·G`; no on-chain cost |
 | A.14 | **[implemented]** | ApplyPendingPq, WithdrawPq and every ProcessSealedChunk that accepts a record carry `exp_available`, and the program compares it with the new balance (`AvailableMismatch`). A ProcessSealedChunk that only excludes ends with its entries | the owner record is bound to the stored balance; a sequence number alone does not identify it (Section 5.4) | program and client; 32 more bytes of data in ApplyPendingPq and WithdrawPq, and in ProcessSealedChunk only when it accepts a record; a ProcessSealedChunk that only excludes is 80 bytes shorter than in v0.2.0; one error code; tests of the rejection in the three instructions, of the case of Section 5.4, and of a full withdrawal sent with a proof for another balance; baselines of the three instructions |
 | A.15 | **[implemented]** | The PRFs of `r`, `eseed` and the prover's scalars take their inputs directly, as fixed-width fields; the tags `pedx1/r-digest`, `pedx1/eseed-digest` and `pedx1/prover-digest` and the value `d_pr` are removed | with an inner digest, a collision found by the adversary repeated a blinding for two different amounts (Section 5.7) | client only; vectors from `r` and from the prover's scalars on, `d_pr` removed; no on-chain change, the program binary is the same |
 | A.16 | **[implemented]** | The client library checks `SHA256(ek_dst) = ek_hash` before it encapsulates, and draws no randomness if the check fails | game G1 of Theorem 1 uses that every honest encapsulation is under the key whose hash the receiver stores (Section 5.2) | client only; a test |
+| A.17 | **[implemented]** | Independent 64-byte wallet secret. One 144-byte draw per transfer attempt, with `rho_pr` used by both the blinding PRF and the proof | match A1 and the full supplied inputs of Theorem 2 | client, prover interface, tests and vectors |
+| A.18 | **[implemented]** | Signed incarnation in every subsequent owner write, public sequence-zero record at InitAccount and full record check on recovery | context and opening must survive a wallet restore (Section 5.4) | program, client, wire, error 6030, vectors and tests |
+| A.19 | **[implemented]** | All pending entries consume capacity. A live source with no room receives excess Returns in an authenticated stack. RequeueReturn moves the top entry into pending | a full source must not block exclusion (Sections 4.5 and 6.2) | 72 extra state bytes, instruction 8, errors 6031–6034, vectors and tests |
 
-A.1–A.3, A.7 and A.9 changed bytes that every client must agree on, and were made together in v0.2.0. A.13 and A.14 did the same in v0.3.0. A.15 changes only what a sender derives: credits and proofs of v0.3.0 and v0.3.1 open and verify with either, but the vectors differ. The new expected values of the vector file were computed by `scripts/verify-spec.py`, which is written from SPEC.md and shares no code with the Rust implementation; the Rust test compares its own output with that file, so each implementation checks the other.
+A.1–A.3, A.7 and A.9 changed bytes that every client must agree on in v0.2.0. A.13 and A.14 did the same in v0.3.0. A.15 changed only the sender derivation in v0.3.1. A.17 changes it again in v0.3.2, while A.18 and A.19 also change instruction and account formats. Historical devnet data must be interpreted using its recorded tag. `scripts/verify-spec.py` generates all 43 protocol fields independently from [SPEC.md](SPEC.md). The Rust vector test checks them and separately compares a Rust-only proof digest for regression testing.
 
 ## References
 
@@ -773,7 +777,7 @@ Every source below was opened while this document was written; the entry says wh
 - <a name="ref-bps"></a>**[BPS]** A. Boldyreva, C. Patton, T. Shrimpton. *Hedging public-key encryption in the real world.* CRYPTO 2017. [ePrint 2017/510](https://eprint.iacr.org/2017/510). Abstract page.
 - <a name="ref-bzg26"></a>**[BZG+26]** R. Babbush, A. Zalcman, C. Gidney, M. Broughton, T. Khattar, H. Neven, T. Bergamaschi, J. Drake, D. Boneh. *Securing elliptic curve cryptocurrencies against quantum vulnerabilities: resource estimates and mitigations.* [arXiv:2603.28846](https://arxiv.org/abs/2603.28846), 2026. Abstract.
 - <a name="ref-cdm"></a>**[CDM]** C. Cremers, A. Dax, N. Medinger. *Keeping up with the KEMs: stronger security notions for KEMs and automated analysis of KEM-based protocols.* [ePrint 2023/1933](https://eprint.iacr.org/2023/1933). Abstract page.
-- <a name="ref-fips203"></a>**[FIPS203]** NIST. *FIPS 203: Module-lattice-based key-encapsulation mechanism standard.* 2024. [PDF](https://nvlpubs.nist.gov/nistpubs/fips/nist.fips.203.pdf). Sections 3.3 and 6, Table 1.
+- <a name="ref-fips203"></a>**[FIPS203]** NIST. *FIPS 203: Module-lattice-based key-encapsulation mechanism standard.* 2024. [PDF](https://nvlpubs.nist.gov/nistpubs/fips/nist.fips.203.pdf). Sections 3.2, 3.3 and 6, Table 1.
 - <a name="ref-fkl"></a>**[FKL]** G. Fuchsbauer, E. Kiltz, J. Loss. *The algebraic group model and its applications.* CRYPTO 2018. [ePrint 2017/620](https://eprint.iacr.org/2017/620). Abstract page.
 - <a name="ref-goptt"></a>**[GOPTT]** C. Ganesh, C. Orlandi, M. Pancholi, A. Takahashi, D. Tschudi. *Fiat–Shamir Bulletproofs are non-malleable (in the algebraic group model).* EUROCRYPT 2022. [ePrint 2021/1393](https://eprint.iacr.org/2021/1393). Paper; Definition 13, Corollary 2.
 - <a name="ref-hrr"></a>**[HRR]** Y. Hrubiian, M. Redko, T. Ruffing. *Switch commitments by coincidence: confidential transactions were quantum-upgradable all along.* [ePrint 2026/2173](https://eprint.iacr.org/2026/2173). Abstract page and paper.
@@ -792,8 +796,8 @@ Every source below was opened while this document was written; the entry says wh
 - <a name="ref-sol-pm"></a>**[SOL-PM]** Solana Foundation. *Post mortem: ZK ElGamal Proof Program bug, June 2025.* [solana.com](https://solana.com/news/post-mortem-june-25-2025).
 - <a name="ref-sol-pq"></a>**[SOL-PQ]** Solana Foundation. *Solana is going post-quantum: lands on mainnet by March 2027.* 3 December 2026. [solana.com](https://solana.com/news/solana-is-going-post-quantum).
 - <a name="ref-xmr-pq"></a>**[XMR-PQ]** jeffro256. *Post-quantum turnstile design for Carrot/FCMP++ enotes.* [Gist](https://gist.github.com/jeffro256/146bfd5306ea3a8a2a0ea4d660cd2243). A design note with discussion, not a paper.
-- <a name="ref-xw"></a>**[XW]** M. Barbosa, D. Connolly, J. D. Duarte, A. Kaiser, P. Schwabe, K. Varner, B. Westerbaan. *X-Wing: the hybrid KEM you've been looking for.* IACR Communications in Cryptology. [ePrint 2024/039](https://eprint.iacr.org/2024/039). Paper; Section 4.2.2, Figure 2, Theorem 2.
-- <a name="ref-xwd"></a>**[XW-D]** D. Connolly, P. Schwabe, B. Westerbaan. Internet-Draft [draft-connolly-cfrg-xwing-kem-11](https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem-11), 23 September 2026. Sections 5.2, 5.4.1 and 6.
+- <a name="ref-xw"></a>**[XW]** M. Barbosa, D. Connolly, J. D. Duarte, A. Kaiser, P. Schwabe, K. Varner, B. Westerbaan. *X-Wing: the hybrid KEM you've been looking for.* IACR Communications in Cryptology. [ePrint 2024/039](https://eprint.iacr.org/2024/039). Sections 4.2.2 and 6.2, Figures 2 and 4, Theorem 2.
+- <a name="ref-xwd"></a>**[XW-D]** D. Connolly, P. Schwabe, B. E. Westerbaan. Internet-Draft [draft-connolly-cfrg-xwing-kem-11](https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem-11), 23 September 2026. Sections 5.2, 5.3, 5.4.1 and 6.
 - <a name="ref-zha12"></a>**[ZHA12]** M. Zhandry. *Secure identity-based encryption in the quantum random oracle model.* CRYPTO 2012. [IACR archive](https://www.iacr.org/archive/crypto2012/74170753/74170753.pdf). Theorem 3.1 and the remark after it.
 - <a name="ref-zec6121"></a>**[ZEC-6121]** zcash/zcash, issue 6121. *Post-quantum privacy for Zcash.* [GitHub](https://github.com/zcash/zcash/issues/6121).
 - <a name="ref-zec-qr"></a>**[ZEC-QR]** Zcash Ironwood documentation. *Quantum recoverability.* [zcash.github.io](https://zcash.github.io/ironwood/concepts/quantum-recoverability.html).

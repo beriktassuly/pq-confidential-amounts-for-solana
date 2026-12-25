@@ -99,6 +99,7 @@ fn make_pedx_vectors() -> String {
     };
     let rho = [0x44; 64];
     let nonce = [0x55; 16];
+    let transfer_entropy = [0x66; 64];
     let rx = keys.receiver_key(channel.version);
     let ek = rx.public_key();
     let available = Pedersen::with(101u64, &PedersenOpening::new(Scalar::from(1001u64)));
@@ -113,10 +114,21 @@ fn make_pedx_vectors() -> String {
     let prepared = keys
         .encrypt_with_entropy(&payment, |bytes| {
             bytes[..64].copy_from_slice(&rho);
-            bytes[64..].copy_from_slice(&nonce);
+            bytes[64..80].copy_from_slice(&nonce);
+            bytes[80..].copy_from_slice(&transfer_entropy);
             Ok(())
         })
         .unwrap();
+    let r_mask = keys.blinding_mask(&payment, &rho, &nonce, &transfer_entropy);
+    let remainder = Opening {
+        amount: 101 - payment.amount,
+        blinding: &PedersenOpening::new(Scalar::from(1001u64)) - &prepared.opening.blinding,
+    };
+    let entries = [(&remainder, 64), (&prepared.opening, 64)];
+    let context = crate::prover::proof_context(&entries, 128).unwrap();
+    let statement = crate::prover::prover_statement(bytemuck::cast_ref(&context), &entries);
+    let transfer_scalars = [0, 1, 259]
+        .map(|i| crate::prover::prover_scalar(keys.prover_key(), &statement, &prepared.rho_pr, i));
     let credit = prepared.envelope;
     let opening = prepared.opening;
     let ek_hash = rx.fingerprint();
@@ -135,6 +147,7 @@ fn make_pedx_vectors() -> String {
     assert_eq!(credit.ct, direct_ct.0);
     assert_eq!(rx.open_credit(&channel, &credit), Some(opening.clone()));
     let incarnation = 0x1020_3040_5060_7080u64.to_le_bytes();
+    let initial_anchor = crate::wire::initial_anchor(&channel.mint, &channel.dst, &incarnation);
     let owner = keys
         .owner_write(&channel.mint, &channel.dst, &incarnation, 8, &opening)
         .unwrap();
@@ -192,6 +205,11 @@ fn make_pedx_vectors() -> String {
     parked
         .append(Domain::Parked, credit.commitment, return_meta)
         .unwrap();
+    let mut overflow = HashLog::empty(Domain::Overflow, &channel.src, &incarnation, 0);
+    let overflow_genesis = overflow.digest;
+    overflow
+        .append(Domain::Overflow, credit.commitment, return_meta)
+        .unwrap();
 
     let prover_opening = Opening {
         amount: 42,
@@ -209,6 +227,13 @@ fn make_pedx_vectors() -> String {
         |i| crate::prover::prover_scalar(keys.prover_key(), &prover_statement, &rho_pr, i);
     let scalars = [prover_scalar(0), prover_scalar(1), prover_scalar(131)];
     let proof_hash = sha256(&[bytemuck::bytes_of(&proof)]);
+    assert_eq!(
+        proof_hash,
+        field::<32>(
+            include_str!("../../vectors/proof-u64.txt").trim(),
+            "proof_u64_sha256"
+        )
+    );
 
     let values: &[(&str, &[u8])] = &[
         ("prk", &keys.prk),
@@ -220,6 +245,7 @@ fn make_pedx_vectors() -> String {
         ("seed_X", &keys.receiver_seed(channel.version)),
         ("ek", &ek),
         ("ek_hash", &ek_hash),
+        ("r_mask", &r_mask),
         ("r", opening.blinding.as_bytes()),
         ("C", &credit.commitment),
         ("eseed", &eseed),
@@ -240,6 +266,9 @@ fn make_pedx_vectors() -> String {
         ("pending_agg", &log.aggregate),
         ("park_genesis", &park_genesis),
         ("park_append", &parked.digest),
+        ("overflow_genesis", &overflow_genesis),
+        ("overflow_append", &overflow.digest),
+        ("A0", &initial_anchor),
         ("owner_pad", &owner_pad),
         ("ae", &owner.ae),
         ("salt", &salt),
@@ -247,7 +276,9 @@ fn make_pedx_vectors() -> String {
         ("s_0", scalars[0].as_bytes()),
         ("s_1", scalars[1].as_bytes()),
         ("s_131", scalars[2].as_bytes()),
-        ("proof_u64_sha256", &proof_hash),
+        ("transfer_s_0", transfer_scalars[0].as_bytes()),
+        ("transfer_s_1", transfer_scalars[1].as_bytes()),
+        ("transfer_s_259", transfer_scalars[2].as_bytes()),
     ];
     let mut result = String::new();
     for (name, value) in values {

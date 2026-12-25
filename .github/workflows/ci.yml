@@ -59,3 +59,16 @@ jobs:
           name: proptest-regressions
           path: pedx-tests/proptest-regressions/
           if-no-files-found: ignore
+
+  reproducible:
+    name: Compare clean SBF builds and verify published checksums
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - run: bash scripts/elf.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pedkem-elf
+          path: target/elf/
+          if-no-files-found: error

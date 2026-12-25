@@ -1,8 +1,8 @@
 # PedKEM protocol specification
 
-Prototype, protocol label `pedx1`, release v0.3.1. PedKEM is the construction; `pedx` is its code name in crates, labels and identifiers, and the KEM is X-Wing throughout.
+Prototype, protocol label `pedx1`, release v0.3.2. PedKEM is the construction; `pedx` is its code name in crates, labels and identifiers, and the KEM is X-Wing throughout.
 
-Releases are told apart by their git tags, not by the label. The instructions and accounts of v0.3.1 are those of v0.3.0, which are not compatible with those of earlier releases; [Versions](#versions) lists the differences.
+Releases are told apart by their git tags, not by the label. The account layout and some instructions changed in v0.3.2. See [Versions](#versions) before decoding archived records.
 
 This document specifies what the code in this repository does: key derivation, the credit sent with a transfer, the owner's balance record, the range-proof prover, the hash log, the instructions and the account layout. Where this text and the code disagree, one of them has a bug; please report it.
 
@@ -32,9 +32,9 @@ Every field that enters a hash or a KDF has a fixed width, so the inputs parse i
 
 ## Keys
 
-`IKM` is 64 secret bytes. How a wallet produces it is outside this document. `IKM` MUST have at least 250 bits of min-entropy, given all public data and the discrete logarithm of every public key of the wallet.
+`IKM` is a 64-byte wallet secret. Each new wallet MUST sample it independently from a cryptographically secure generator before preparing any transfers. The security game models these bytes as uniform and independent of the signing keys, other wallets and all later draws. The randomness-failure guarantee covers transaction attempts only. The owner MUST back up this secret securely and use the same secret when restoring the wallet.
 
-The bound is 250 and not 256 so that a deterministic Ed25519 signature can serve as `IKM` ([DESIGN.md](DESIGN.md#82-where-ikm-comes-from)): such a signature is determined by its nonce, a scalar modulo `ℓ ≈ 2^252`. A source that can give 256 bits or more SHOULD do so.
+`RootKeys::sample_ikm` samples these bytes from the system generator. `RootKeys::derive` accepts an existing secret and checks its length by type. The caller is responsible for the source of the secret. A deterministic signature or an arbitrary high-entropy string needs a separate extraction assumption and falls outside this profile ([DESIGN.md](DESIGN.md#82-where-ikm-comes-from)).
 
 ```text
 PRK    = HKDF-Extract-SHA512(salt = "pedx1/root", IKM)
@@ -58,13 +58,14 @@ A credit carries the opening of one commitment from the source account `src` to 
 
 ### Sender
 
-Inputs: `mint`, `src`, `dst`; the amount `x` as `u64`; `out_counter` and `available_src` of the source account before the transfer; the receiver's `ek_dst` and `ek_version_dst`. `ek_hash_dst` is `SHA256(ek_dst)`.
+Inputs are `mint`, `src`, `dst`, the amount `x` as `u64`, the source's `out_counter` and `available_src` before the transfer, and the receiver's `ek_dst`, registered `ek_hash_dst` and `ek_version_dst`. The caller MUST obtain the hash and version from the authenticated receiver account. The library checks the hash and parses the key before drawing randomness. The program checks the version at execution.
 
 ```text
-nonce = random[16]
-rho   = random[64]
-r     = reduce64(rho XOR PRF(k_r, "pedx1/r", mint ‖ src ‖ u64(out_counter) ‖ dst ‖ u64(x) ‖ nonce ‖ rho, 64))
+rho[64] ‖ nonce[16] ‖ rho_pr[64] = random[144]
+r_mask = PRF(k_r, "pedx1/r", mint ‖ src ‖ u64(out_counter) ‖ dst ‖ u64(x) ‖ nonce ‖ rho ‖ rho_pr, 64)
+r     = reduce64(rho XOR r_mask)
 C     = x*G + r*H
+abort this attempt if C or available_src − C is the identity
 eseed = PRF(k_es, "pedx1/eseed", nonce ‖ mint ‖ src ‖ dst ‖ u64(x) ‖ r ‖ ek_hash_dst ‖ u32(ek_version_dst), 64)
 (ss[32], ct[1120]) = XWing.EncapsulateDerand(ek_dst, eseed)
 K[72] = HKDF-SHA512(salt = "pedx1/chan", IKM = ss,
@@ -77,13 +78,13 @@ a     = SHA256(tag("pedx1/credit-anchor") ‖ dst ‖ C ‖ u64(x) ‖ r ‖ s_c
 
 The credit is `(C, ct, enc, nonce, a)`.
 
-- The sender MUST draw `nonce` and `rho` from a cryptographically secure generator, fresh for every attempt.
-- If `C` or `available_src − C` is the identity, the sender MUST discard the attempt and draw again before it computes `ct` ([S16](#s16-the-identity-point-in-a-range-proof-context)).
-- The sender MUST NOT use `eseed`, `ss` or `K` for anything else and SHOULD erase them, `rho` and `r` after use.
+- The sender MUST take one fresh 144-byte draw from a cryptographically secure generator per attempt. The last 64 bytes MUST also supply `rho_pr` to the [transfer prover](#range-proof-prover). The client retains these bytes privately in `PreparedCredit` for `RootKeys::prove_transfer`.
+- If `C` or `available_src − C` is the identity, the client returns `CreditError::IdentityCommitment` without encapsulating or constructing a proof. Each retry is a new attempt with a new draw ([S16](#s16-the-identity-point-in-a-range-proof-context)).
+- The sender MUST NOT use `eseed`, `ss` or `K` for anything else and SHOULD erase them and both secret parts of the draw after use. The sender MUST retain the opening needed to process any subsequent Return.
 
-`r` is hedged, and `rho` enters it twice: under the XOR and in the PRF input. With a working generator `r` is a PRF output on a fresh input, masked with fresh randomness. With a failed generator, including one whose output an adversary chooses, `r` is a PRF output on an input that covers the counter, the receiver, the amount, `nonce` and `rho`. These enter the PRF directly as fixed-width fields, so two attempts that differ in any of them evaluate the PRF on different inputs and get unrelated values of `r`. If all of them repeat, the credit repeats as a whole. Up to v0.2.0 the PRF input did not cover `rho`, and two attempts that differed only in `rho` had blindings with a known relation; up to v0.3.0 the receiver, the amount and `nonce` entered through an inner SHA-256 digest ([Versions](#versions)).
+`rho` enters both the XOR and the mask derivation. Within one wallet the 256 bytes after the PRF tag encode exactly the credit key (mint, source, counter, receiver, amount, full draw). Each component has a fixed width. A change to any component, including only `rho_pr`, changes the PRF input. For the same registered receiver key and version, repeated inputs give identical credits on successful preparation. Distinct inputs may still have accidental output collisions.
 
-`eseed` is hedged in the same way: it is a PRF output under `k_es` over `nonce`, the payment, `r` and the receiver's key, all as fixed-width fields. A repeated `nonce` with a different payment gives a different `ct`, and the same coins are never used under two encapsulation keys.
+`eseed` is derived under `k_es` over the fixed-width nonce, payment fields, blinding, receiver key hash and version. This binds its derivation to the registered key subject to the hash and PRF assumptions.
 
 ### Receiver
 
@@ -103,7 +104,14 @@ PedKEM calls `EncapsulateDerand` with the derived `eseed` instead of `Encapsulat
 
 ## Owner balance record
 
-Every instruction that changes `available` also writes the opening of the new balance, masked, and an anchor. `account` is the address of the token account, `incarnation` its incarnation ([Hash log](#hash-log)), `b` the new balance as `u64`, `r_b` its blinding, and `C_new = b*G + r_b*H` the new `available`.
+InitAccount establishes a public zero balance. The owner authorizes the deterministic initial record by signing InitAccount for this mint and account. The execution slot fixes the incarnation. At sequence zero the opening is `(0,0)`, `available` is the identity, `ae` is 40 zero bytes, and the salt is 32 zero bytes. With `zero[n]` denoting n zero bytes the program sets
+
+```text
+ctx0 = mint ‖ account ‖ u64(incarnation) ‖ u64(0)
+A0   = SHA256(tag("pedx1/anchor") ‖ ctx0 ‖ zero[40] ‖ zero[32])
+```
+
+This public special case uses no mask or secret PRF output. It applies only to sequence zero, including after a wallet restore. Subsequent owner writes use the following formulas even for a zero balance. `account` is the address of the token account, `incarnation` its incarnation ([Hash log](#hash-log)), `b` the new balance as `u64`, `r_b` its blinding, and `C_new = b*G + r_b*H` the new `available`.
 
 ```text
 new_seq = anchor_seq + 1
@@ -113,13 +121,13 @@ salt    = PRF(k_salt, "pedx1/anchor-salt", ctx, 32)
 A       = SHA256(tag("pedx1/anchor") ‖ ctx ‖ u64(b) ‖ r_b ‖ salt)
 ```
 
-The program requires `expected_seq = anchor_seq`, then stores `ae`, `A` and `new_seq`. It does not check `ae` or `A`.
+Every subsequent owner write signs the mint and account addresses, current incarnation, current sequence and new commitment. The program compares `src_inc` in TransferPq (error `SourceIncarnation`) or `expected_incarnation` in ApplyPendingPq, WithdrawPq and accepting ProcessSealedChunk (`OwnerIncarnation`) with the account incarnation. It requires `expected_seq = anchor_seq`, checks the commitment and stores `ae`, `A` and `new_seq`. It cannot verify the contents of the owner's masked opening or anchor.
 
-It does check that the record was computed for the balance it stores. In TransferPq, `C_new` is the commitment `P` of the range-proof context, which the owner proved. ApplyPendingPq, WithdrawPq and every ProcessSealedChunk that accepts a record carry `exp_available`, the `C_new` for which the owner computed the record, and the program requires the new `available` to equal it (`AvailableMismatch`). A ProcessSealedChunk that only excludes writes no owner record and carries none of these fields. A sequence number does not identify a balance: a transaction that failed and its replacement carry the same `expected_seq`.
+The commitment check depends on the instruction. In TransferPq, `C_new` is the commitment `P` of the range-proof context, which the owner proved. ApplyPendingPq, WithdrawPq and every ProcessSealedChunk that accepts a record carry `exp_available`, the `C_new` for which the owner computed the record, and the program requires the new `available` to equal it (`AvailableMismatch`). A ProcessSealedChunk that only excludes writes no owner record and carries none of these fields. A sequence number does not identify a balance: a transaction that failed and its replacement carry the same `expected_seq`.
 
-To recover the balance, the owner reads `mint`, `account`, `incarnation`, `anchor_seq`, `available` and `ae` from the account, removes the mask, and MUST check that `r_b` is canonical and that the opening matches `available`. The owner SHOULD also check `A`.
+On recovery the owner MUST use an authenticated, current, initialized account snapshot for the expected mint, address and owner. At sequence zero verify the identity, zero `ae` and `A0`. At a positive sequence, remove the mask and verify that `r_b` is canonical, that the opening matches `available` and that `A` matches the opening and context. On any failure stop. `RootKeys::recover_balance` performs the record and flag checks. The caller authenticates the snapshot, including account identity, ownership and freshness. A consistent old snapshot can pass the record checks.
 
-The mask depends on `C_new`. Two different balances written under the same `new_seq`, for example in a transaction that failed and its replacement, have different commitments and therefore unrelated masks. The context contains the incarnation, so an account created again at the same address under the same `IKM` does not repeat the masks and salts of its predecessor.
+The mask depends on `C_new`. Two different balances written under the same `new_seq`, for example in a transaction that failed and its replacement, have different commitments and therefore unrelated masks. A different incarnation separates the contexts even at a reused address. The prototype has no close or recreate instruction. The slot-derived identifier is only 64 bits and repeats for same-slot recreation. A system that permits reuse must enforce distinct incarnations across lifetimes.
 
 ## Range-proof prover
 
@@ -128,17 +136,17 @@ TransferPq, and WithdrawPq unless its remainder is the identity ([S16](#s16-the-
 `context[264]` is the context of the proof instruction: eight commitment slots and eight bit lengths, unused slots zero. Before the prover's first message the transcript absorbs this context, as the commitments (256 bytes) and the bit lengths (8 bytes), and then the range-proof domain separator and `n`, the sum of the bit lengths, as a little-endian `u64`. Both are determined by the context, so the PRF input below covers everything the transcript holds at that point. The proof is about the commitments `V_1 … V_m` in the first `m` slots, with openings `(v_j, γ_j)`.
 
 ```text
-rho_pr = random[64]
+rho_pr = last 64 bytes of the credit draw for TransferPq, fresh random[64] for WithdrawPq
 s_i  = reduce64(PRF(k_pr, "pedx1/prover-scalar", context ‖ u64(v_1) ‖ γ_1 ‖ … ‖ u64(v_m) ‖ γ_m ‖ rho_pr ‖ u32(i), 64))
 ```
 
 The prover uses `s_0, s_1, …` in this order: `a_blinding`; `s_L[0] … s_L[N−1]`; `s_R[0] … s_R[N−1]`; `s_blinding`; the blinding of `T_1`; the blinding of `T_2`. `N` is the sum of the bit lengths. That is `2N + 4` scalars: 260 for a transfer (`N = 128`) and 132 for a withdrawal (`N = 64`).
 
 - The prover MUST NOT take a blinding scalar from any other source.
-- The sender MUST draw `rho_pr` from a cryptographically secure generator, fresh for every proof, and SHOULD erase `rho_pr` and the scalars after use.
+- For TransferPq the prover MUST use the `rho_pr` of that attempt and MUST NOT draw a replacement. For a withdrawal that needs a proof, the prover MUST draw a fresh `rho_pr` from a cryptographically secure generator. The sender SHOULD erase `rho_pr` and the scalars after use.
 - If a proof type absorbs more into its transcript before the prover's first message than `context`, the PRF input MUST cover that as well.
 
-With a working generator the scalars are PRF outputs on a fresh input. With a failed generator they are PRF outputs on an input that covers the statement, the witness and `rho_pr`, as fixed-width fields with no digest in between: the same scalars are never used for two statements or two witnesses, and a repeated input gives the same proof again.
+The prover keys each scalar by the wallet, statement, witness, `rho_pr` and index. Distinct encodings select distinct PRF inputs. Within a wallet an identical statement, witness and `rho_pr` reproduce the proof.
 
 ## Hash log
 
@@ -163,9 +171,9 @@ A record is `(C, meta)`.
 
 `incarnation` is the first 8 bytes of `SHA256(account ‖ u64(slot))`, where `slot` is the slot in which InitAccount ran. TransferPq carries `src_inc`, and the program checks it against the source account, so a receiver rebuilds `meta` from the transaction alone.
 
-Appending a record sets `digest = next`, adds `C` to `agg` and 1 to `count`. A Return also adds 1 to `return_count`. A Deposit or Transfer is rejected with `PendingFull` when `pending.count − pending.return_count ≥ max_pending`; Returns are not limited.
+Appending a record sets `digest = next`, adds `C` to `agg` and 1 to `count`. All three kinds count toward `pending.count ≤ max_pending`. A Return entering pending also increments `pending.return_count`, a statistic reset to zero at each new bucket. DepositPq, TransferPq and RequeueReturn fail with `PendingFull` if pending is full.
 
-The parked log uses the labels `pedx1/park-genesis` and `pedx1/park` and the fixed bucket number 0, because it is never reset.
+Two additional logs use the same genesis and append formulas with fixed bucket 0 and distinct labels. The parked log uses `pedx1/park-genesis` and `pedx1/park`. The return overflow stack uses `pedx1/overflow-genesis` and `pedx1/overflow`. Both store an aggregate, digest and checked `u64` count. Neither contributes to the pending limit. Counter exhaustion aborts the transaction. The limit bounds one pending or sealed bucket, not the amount of history or the number of outstanding refunds.
 
 ### Sealing and chunks
 
@@ -185,34 +193,35 @@ Chunks peel the sealed bucket from the end. Each chunk proves its records agains
 The owner marks each record of a chunk as accepted or excluded.
 
 - An accepted record is added to `available`.
-- An excluded Transfer is returned: the program appends a Return record to the pending log of the account at `src`, if that account is a live account of the same mint with incarnation `src_inc`. Otherwise the credit is parked.
+- An excluded Transfer requires its named source account to be supplied writable. A live source has positive lamports, is program-owned, has the correct layout with `flags = 1`, and matches the mint and `src_inc`. If live, the program creates a Return record and appends it to that source's pending log when there is room. If full, it pushes the same Return record onto that source's overflow stack. This requires no action by the source and leaves the recipient able to clear the suffix. If the supplied account is no longer live, the original record is parked at the recipient.
 - An excluded Return is parked.
 - A Deposit cannot be excluded.
 
-Parking appends the record to the owner's parked log. The prototype has no instruction that moves a parked credit.
+Parking appends the original `(C, meta)` to the excluding owner's parked log. Parked value stays in the supply invariant and cannot be spent, reclaimed or forwarded in this prototype. Omitting a required source account or passing it read-only aborts the instruction, so neither case can select parking.
 
 ## Instructions
 
 ### Encoding
 
-The first byte is the discriminator; fields follow in table order. `C`, `a`, `A`, `ek_hash`, `exp_digest`, `exp_available`, `prefix` are 32 bytes; `nonce` 16; `ae` and `enc` 40; `ct` 1120. `ek_version` is `u32`; amounts, counters and `src_inc` are `u64`.
+The first byte is the discriminator; fields follow in table order. `C`, `a`, `A`, `ek_hash`, `exp_digest`, `exp_available`, `prefix`, `meta` are 32 bytes; `nonce` 16; `ae` and `enc` 40; `ct` 1120. `ek_version` is `u32`; amounts, counters, `src_inc` and `expected_incarnation` are `u64`.
 
 | Byte | Instruction | Fields |
 | --- | --- | --- |
 | 0 | InitAccount | `ek_hash ‖ ek_version ‖ max_pending` |
 | 1 | DepositPq | `d` |
 | 2 | TransferPq | `C ‖ ek_version ‖ src_inc ‖ ct ‖ enc ‖ nonce ‖ a ‖ ae ‖ A ‖ expected_seq` |
-| 3 | ApplyPendingPq | `exp_count ‖ exp_digest ‖ exp_available ‖ ae ‖ A ‖ expected_seq` |
+| 3 | ApplyPendingPq | `exp_count ‖ exp_digest ‖ exp_available ‖ ae ‖ A ‖ expected_seq ‖ expected_incarnation` |
 | 4 | SealPending | empty |
-| 5 | ProcessSealedChunk | `prefix ‖ u8(m) ‖ bitmap ‖ entries ‖ [exp_available ‖ ae ‖ A ‖ expected_seq]` |
-| 6 | WithdrawPq | `w ‖ exp_available ‖ ae ‖ A ‖ expected_seq` |
+| 5 | ProcessSealedChunk | `prefix ‖ u8(m) ‖ bitmap ‖ entries ‖ [exp_available ‖ ae ‖ A ‖ expected_seq ‖ expected_incarnation]` |
+| 6 | WithdrawPq | `w ‖ exp_available ‖ ae ‖ A ‖ expected_seq ‖ expected_incarnation` |
 | 7 | SetMode | `u8(mode)` |
+| 8 | RequeueReturn | `expected_incarnation ‖ prefix ‖ C ‖ meta` |
 
 TransferPq fields take 1,332 bytes; with the discriminator, 1,333.
 
 In ProcessSealedChunk, `m` is between 1 and 255. The bitmap takes `ceil(m/8)` bytes. Record `i` uses bit `i % 8` of byte `i / 8`, least significant bit first: 0 means accept, 1 means exclude. Unused bits MUST be 0. An accepted entry is `C ‖ meta` (64 bytes); an excluded entry is `C ‖ u8(kind) ‖ src ‖ u64(src_inc) ‖ rest` (105 bytes). Entries appear in log order.
 
-The bracketed tail of ProcessSealedChunk, 112 bytes, is present if and only if the chunk accepts at least one record. A chunk that only excludes ends with its entries. Any other length is rejected (`InvalidWire`).
+The bracketed tail of ProcessSealedChunk, 120 bytes, is present if and only if the chunk accepts at least one record. A chunk that only excludes ends with its entries. Any other length is rejected (`InvalidWire`).
 
 Instruction data that does not match these layouts exactly, including trailing bytes, is rejected with `InvalidWire`.
 
@@ -220,7 +229,7 @@ Instruction data that does not match these layouts exactly, including trailing b
 
 Every instruction except SetMode acts on a token account and requires the signature of its owner. InitAccount additionally requires an account that is not yet initialized; the others require an initialized one. The mint mode gates each instruction ([Modes](#modes)).
 
-**InitAccount** requires `1 ≤ max_pending ≤ 256` (`MaxPendingRange`). It stores `ek_hash`, `ek_version` and `max_pending`, sets `incarnation`, and starts empty pending and parked logs with bucket number 0. `available` is the identity and `anchor_seq` is 0.
+**InitAccount** requires `1 ≤ max_pending ≤ 256` (`MaxPendingRange`). It stores `ek_hash`, `ek_version` and `max_pending`, sets `flags = 1` and `incarnation`, and starts empty pending, parked and overflow logs with bucket number 0. The [initial owner record](#owner-balance-record) binds the identity and `anchor_seq = 0`. All remaining fields, including sealed and cursor, are zero.
 
 **DepositPq** moves `d` from the public balance into the account's own pending log as a Deposit record. It rejects `d = 0` (`ZeroDeposit`) and fails with `PublicFunds` if the public balance is smaller than `d`.
 
@@ -238,7 +247,7 @@ Every instruction except SetMode acts on a token account and requires the signat
 
 The program does not look at `ct`, `enc`, `nonce` or `a` beyond hashing them into the record.
 
-**ApplyPendingPq** requires `exp_count` and `exp_digest` to equal the pending log's `count` and `digest` (`PendingSnapshot`) and `expected_seq = anchor_seq`. It adds `pending.agg` to `available`, requires the result to equal `exp_available` (`AvailableMismatch`), writes the owner record, and starts the next pending bucket with `bucket_seq + 1` and the matching genesis.
+**ApplyPendingPq** requires `expected_incarnation = incarnation` and `exp_count` and `exp_digest` to equal the pending log's `count` and `digest` (`PendingSnapshot`) and `expected_seq = anchor_seq`. It adds `pending.agg` to `available`, requires the result to equal `exp_available` (`AvailableMismatch`), writes the owner record, and starts the next pending bucket with `bucket_seq + 1` and the matching genesis.
 
 **SealPending** requires the sealed bucket to be empty (`SealedOccupied`). It moves the pending log into the sealed bucket, sets `cursor = (sealed.digest, sealed.count)`, and starts the next pending bucket with `bucket_seq + 1`.
 
@@ -248,11 +257,13 @@ The program does not look at `ct`, `enc`, `nonce` or `a` beyond hashing them int
 2. `fold(prefix, entries) = cursor.target` (`ChunkDigest`);
 3. if `m = cursor.remaining`, `prefix` equals the genesis of the sealed bucket (`ChunkGenesis`).
 
-It then routes every excluded record as described under [Exclusions](#exclusions), subtracts all processed commitments from `sealed.agg`, and sets the cursor to `(prefix, remaining − m)`. If the chunk accepts at least one record, the program requires `expected_seq = anchor_seq`, adds the accepted commitments to `available`, requires the result to equal `exp_available` (`AvailableMismatch`) and writes the owner record. A chunk with only exclusions has no tail and leaves `available`, `ae`, `A` and `anchor_seq` unchanged. When `remaining` reaches 0, `sealed.agg` must be the identity (`SealedAggregate`), and the sealed bucket and cursor are cleared.
+It then routes every excluded record as described under [Exclusions](#exclusions), subtracts all processed commitments from `sealed.agg`, and sets the cursor to `(prefix, remaining − m)`. If the chunk accepts at least one record, the program requires `expected_incarnation = incarnation` and `expected_seq = anchor_seq`, adds the accepted commitments to `available`, requires the result to equal `exp_available` (`AvailableMismatch`) and writes the owner record. A chunk with only exclusions has no tail and leaves `available`, `ae`, `A` and `anchor_seq` unchanged. When `remaining` reaches 0, `sealed.agg` must be the identity (`SealedAggregate`), and the sealed bucket and cursor are cleared.
 
 For an excluded Transfer, the account at `src` MUST be passed as a writable account (`MissingReturnSource`, `ReturnSourceReadOnly`). Excluding a Deposit fails with `DepositExclusion`, an unknown kind with `UnknownExclusionKind`.
 
-A Transfer record whose `src` is the processing account itself cannot be created, because TransferPq rejects it. The program still has the branch that would return such a record into the account's own pending log; nothing reaches it.
+A Transfer record whose `src` is the processing account itself cannot be created, because TransferPq rejects it. The program still has the branch that would return such a record to the same account under the ordinary return rules.
+
+**RequeueReturn** is signed by the owner of the original source. It requires the current incarnation, a nonempty overflow stack, and `SHA256(tag("pedx1/overflow") ‖ prefix ‖ C ‖ meta)` equal to the stack digest. It subtracts `C` from the stack aggregate and decrements its count. On the last pop, `prefix` must be the overflow genesis and the resulting aggregate the identity. The program sets the stack digest to `prefix` and appends the unchanged `(C, meta)` to pending as a Return. Failure, including a full pending bucket, leaves both logs intact. The owner may first apply a fully opened bucket or seal it, processing any occupied sealed bucket first. RequeueReturn never changes `available` or the owner record. The stack is last-in, first-out. Progress depends on history and owner action, and continuous arrivals can delay a particular pop.
 
 **WithdrawPq** moves `w` from `available` to the public balance; see S16.
 
@@ -264,14 +275,14 @@ One behaviour of the prototype is worth knowing. On an empty pending log, SealPe
 
 In a batched range-proof context of `solana-zk-sdk`, 32 zero bytes end the commitment list, so a proof about the identity commitment cannot be expressed. PedKEM works around this in two places.
 
-**WithdrawPq** rejects `w = 0` (`ZeroWithdraw`), requires `expected_seq = anchor_seq`, and computes `P = available − w*G` from state.
+**WithdrawPq** rejects `w = 0` (`ZeroWithdraw`), requires `expected_incarnation = incarnation` and `expected_seq = anchor_seq`, and computes `P = available − w*G` from state.
 
 - If `P` is the identity, the withdrawal needs no proof instruction. This is sound under the discrete-log assumption: for any opening `available = b*G + r_b*H` that the owner can produce, `P` being the identity means `(b − w)*G + r_b*H = 0`, so either `b = w` and `r_b = 0`, or the opening reveals `log_G H`.
 - Otherwise the instruction immediately before WithdrawPq MUST be a native `VerifyBatchedRangeProofU64` whose context starts with the commitment `P` and the bit length `64`.
 
 Both branches require `P = exp_available` (`AvailableMismatch`), store `P` as `available`, add `w` to the public balance and write the owner record. The field matters in the first branch: without it, a withdrawal that the owner built with a proof for another balance would pass when the stored balance happens to be `w*G`, and the record would describe the wrong balance.
 
-**TransferPq** rejects `C` and `available_src − C` equal to the identity. Before a client builds any batched range proof it MUST check every context commitment for the identity and, if it finds one, start again with fresh randomness before it computes `ct`. For a transfer of the whole balance (`x = b`), `available_src − C` is the identity exactly when `r = r_b`, which happens with probability about `2^-252` for a uniform `r`.
+**TransferPq** rejects either identity, `C` or `available_src − C`. The sender MUST end that attempt before encapsulation. For a transfer of the whole balance (`x = b`), the second event occurs exactly when `r = r_b`, with probability `1/ℓ` for uniform `r`. The union of the two events has probability at most `2/ℓ`.
 
 The no-proof branch reveals nothing new. `available = w*G` can be tested by anyone for any guessed `w`: a balance with zero blinding is public.
 
@@ -282,7 +293,7 @@ The mint configuration holds a mode.
 | Mode | Allowed |
 | --- | --- |
 | Active (`0`) | everything |
-| Grace (`1`) | ApplyPendingPq, SealPending, ProcessSealedChunk including returns, WithdrawPq |
+| Grace (`1`) | ApplyPendingPq, SealPending, ProcessSealedChunk including returns, RequeueReturn, WithdrawPq, SetMode |
 | Frozen (`2`) | SetMode only |
 
 An instruction that the mode does not allow fails with `ModeBlocked`.
@@ -307,7 +318,8 @@ Fields are contiguous.
 | 368 | 72 | `parked {agg, digest, count}` |
 | 440 | 8 | `out_counter: u64` |
 | 448 | 8 | `incarnation: u64` |
-| **Total** | **456** | log and cursor counters are `u64` |
+| 456 | 72 | `return_overflow {agg, digest, count}` |
+| **Total** | **528** | log and cursor counters are `u64` |
 
 `ae` takes 40 bytes. An AEAD such as AES-GCM-SIV would take 68, with its nonce and tag; PedKEM gets integrity from the commitment check instead.
 
@@ -327,15 +339,18 @@ The program checks range proofs, the hash log, sequence numbers and the commitme
 
 **Receiver**
 
-- MUST rebuild the pending or sealed log from transaction history in execution order (by slot, then by position in the block) and MUST check that the fold equals the on-chain digest and that the number of records equals the on-chain count before it relies on any record.
+- MUST rebuild logs from successful transactions in execution order (slot, transaction, instruction and entry order). Include automatic Returns and overflow pushes and replay signed pops. Resolve each returner's incarnation at the exclusion, even when the excluding chunk has no owner trailer. Verify against an authenticated snapshot before relying on records. For pending and overflow compare genesis-based fold, count and aggregate. For sealed compare the unprocessed prefix to `cursor.target`, `cursor.remaining` and `sealed.agg`. The stored `sealed.digest` and `sealed.count` describe the original whole bucket until the last chunk clears it. The check authenticates records relative to that snapshot and does not establish its origin or freshness.
 - MUST NOT send ApplyPendingPq unless every record covered by `exp_count` and `exp_digest` opens. ApplyPendingPq adds the whole pending sum to `available`; with an unopened record in it, the owner no longer knows the opening of its balance and can build neither owner records nor range proofs.
-- If a record does not open, MUST use SealPending and ProcessSealedChunk and exclude that record.
+- MUST verify an opening for every accepted ProcessSealedChunk entry before signing. For an unopened credit use SealPending and exclude it. If the owner cannot verify a public Deposit, stop and reconstruct its history. Deposit exclusion is forbidden.
 
 **Owner**
 
-- MUST compute `ae` and `A` for the balance that the instruction will produce, with `expected_seq` and `incarnation` read from the account, and MUST set `exp_available` to the commitment of that balance. A ProcessSealedChunk that accepts no record produces no balance and MUST end with its entries.
+- MUST check the public initial record at account creation and read the complete [owner balance record](#owner-balance-record) on recovery. For later writes compute `ae` and `A` locally for the new balance with the mint, address, current incarnation and next sequence. Sign the current incarnation and `expected_seq` together with the new commitment (TransferPq proof context or `exp_available`). A ProcessSealedChunk that accepts no record produces no balance and MUST end with its entries.
+- MUST check the overflow history before signing RequeueReturn. The original sender needs the opening to accept a returned credit even after it moves into pending.
 - MUST build the range proof of a withdrawal with the prover of [Range-proof prover](#range-proof-prover).
-- SHOULD verify the stored record after each write.
+- MUST sign the complete ordered transaction including the direct program calls, account list, all data and any linked proof instruction. The client rules assume no delegated calls or untrusted intermediaries with signer privileges.
+- MUST durably record each candidate transition before releasing its signature, including the signed message, every component opening and the resulting opening indexed by mint, account, incarnation, next sequence, commitment, `ae` and `A`. Retain competing candidates while execution is uncertain, even across restarts. Select the executed record using authenticated current state. The initial record is derived directly from InitAccount. Until the snapshot is available the wallet MUST treat the current choice as unknown.
+- SHOULD verify the stored record after each write. Persistence and snapshot authentication are wallet requirements. The prototype provides record construction and checking, without a durable wallet or a finality client.
 
 A transfer is final for the sender only when the receiver has accepted the record. Until then the receiver can return it.
 
@@ -349,7 +364,7 @@ Protocol rejections return `InstructionError::Custom` with a [`PedxError`](pedx-
 | 6001 | `ModeBlocked` | the mint mode does not allow the instruction |
 | 6002 | `ModeRollback` | SetMode to a lower mode |
 | 6003 | `WrongAuthority` | SetMode not signed by the mint authority |
-| 6004 | `PendingFull` | the pending log holds `max_pending` Deposit and Transfer records |
+| 6004 | `PendingFull` | DepositPq, TransferPq or RequeueReturn targets a full pending log, including Returns |
 | 6005 | `OwnerSeq` | `expected_seq ≠ anchor_seq` |
 | 6006 | `PendingSnapshot` | `exp_count` or `exp_digest` differs from the pending log |
 | 6007 | `ZeroWithdraw` | `w = 0` |
@@ -375,6 +390,11 @@ Protocol rejections return `InstructionError::Custom` with a [`PedxError`](pedx-
 | 6027 | `MaxPendingRange` | `max_pending` of InitAccount is 0 or greater than 256 |
 | 6028 | `ZeroDeposit` | `d = 0` |
 | 6029 | `AvailableMismatch` | the new `available` differs from `exp_available` |
+| 6030 | `OwnerIncarnation` | `expected_incarnation` differs from the current account incarnation |
+| 6031 | `OverflowEmpty` | RequeueReturn on an empty stack |
+| 6032 | `OverflowDigest` | the supplied prefix and Return do not fold to the current overflow digest |
+| 6033 | `OverflowGenesis` | the last pop does not reach the overflow genesis |
+| 6034 | `OverflowAggregate` | subtracting the last Return leaves a nonidentity overflow aggregate |
 
 Account and signer checks return runtime errors: `MissingRequiredSignature` (owner), `IncorrectProgramId` (account or mint not owned by the program, or wrong mint), `InvalidArgument` (account not writable), `InvalidAccountData` (wrong size or mode), `UninitializedAccount`, `AccountAlreadyInitialized`, `NotEnoughAccountKeys`. Native proof errors keep their own codes and instruction index.
 
@@ -382,11 +402,11 @@ Account and signer checks return runtime errors: `MissingRequiredSignature` (own
 
 ### Mock wrapper and accounts
 
-The mock wrapper appends `mint[32] ‖ owner[32] ‖ u64(public_balance)` to the account state, 528 bytes in total. The mint configuration is `u8(mode) ‖ authority[32]`. In LiteSVM the test bench writes these fields directly.
+The mock wrapper appends `mint[32] ‖ owner[32] ‖ u64(public_balance)` to the account state, 600 bytes in total. The mint configuration is `u8(mode) ‖ authority[32]`. In LiteSVM the test bench writes these fields directly.
 
 | Instruction | Accounts, in order |
 | --- | --- |
-| InitAccount, DepositPq, ApplyPendingPq, SealPending | writable account, owner signer, mint configuration |
+| InitAccount, DepositPq, ApplyPendingPq, SealPending, RequeueReturn | writable account, owner signer, mint configuration |
 | WithdrawPq | same; with a proof, then the Instructions sysvar |
 | TransferPq | writable source, writable receiver, source owner signer, mint configuration, Instructions sysvar |
 | ProcessSealedChunk | same as ApplyPendingPq, then writable sources of excluded Transfers |
@@ -416,7 +436,7 @@ Built only with the `devnet-bootstrap` feature (`bash scripts/check.sh devnet-bu
 | Byte | Instruction | Data | Accounts |
 | --- | --- | --- | --- |
 | `0xE1` | BootstrapMint | empty | writable mint configuration (program-owned, 33 zero bytes), authority signer |
-| `0xE0` | BootstrapAccount | `u64(public_balance)` | writable account (program-owned, 528 zero bytes), owner signer, mint configuration with a non-zero authority |
+| `0xE0` | BootstrapAccount | `u64(public_balance)` | writable account (program-owned, 600 zero bytes), owner signer, mint configuration with a non-zero authority |
 
 BootstrapMint writes `mode = Active` and `authority = signer`. BootstrapAccount writes `mint = configuration key`, `owner = signer` and `public_balance`; the PedKEM state stays zero until InitAccount. Repeating either on non-zero data fails with `AccountAlreadyInitialized`. The client creates each account with System Program `CreateAccount` (owner: the PedKEM program) and calls the instruction in the same transaction.
 
@@ -426,17 +446,19 @@ This section states what the formats rely on. It is not a proof.
 
 **Goal.** An adversary who holds the whole ledger and later breaks discrete logarithms and X25519 does not learn transferred amounts or balances.
 
-**What hides the amount.** `C` and all sums of commitments are perfectly hiding for uniform `r`, and `r` is uniform if HKDF-SHA-512 is a PRF. `ct` relies on the IND-CCA security of ML-KEM-768; the X25519 half of X-Wing adds security against classical adversaries only. `enc` and `ae` rely on HKDF-SHA-512 as a PRF. The anchors rely on SHA-256 with a secret 256-bit input (`s_c`, `salt`), modelled as a random oracle. Deposit records have `r = 0` and are public, as are deposit and withdrawal amounts.
+**What hides the amount.** A commitment with a uniform blinding is perfectly hiding. The client approximates this distribution under the PRF assumption and a small reduction error. Balances and sums also reflect public operations and correlations between repeated credits. Confidentiality of `ct` and `enc` requires the X-Wing and channel KDF assumptions in [DESIGN.md](DESIGN.md#34-assumptions). The owner mask uses HKDF-Expand-SHA512. For noninitial records the anchors use SHA-256 with a secret 256-bit suffix (`s_c` or `salt`), modelled as a random oracle. Deposit and withdrawal amounts are public.
 
-**Chosen ciphertexts.** A receiver's decision to accept or return a credit is public, so the channel must withstand chosen ciphertexts. X-Wing is IND-CCA. `K` covers `mint`, `src`, `dst`, `C`, `ek_version`, `nonce`, `SHA256(ek)` and `SHA256(ct)`, and only the owner of `src` can submit a TransferPq from `src`; a third party that copies someone's `ct` into its own transfer derives a different `K`.
+**Chosen ciphertexts.** The receiver's decision to accept or return is public. The confidentiality argument assumes chosen-ciphertext security of X-Wing. `K` covers `mint`, `src`, `dst`, `C`, `ek_version`, `nonce`, `SHA256(ek)` and `SHA256(ct)`. Only the owner of `src` can submit a TransferPq from it. Copying a ciphertext into a transfer from a different source changes the KDF input.
 
 **Binding to the key and the ciphertext.** `ek` and `ct` enter the KDF through their digests, so the link from `K` to them does not rest on binding properties of the KEM; the X-Wing draft (Section 6.1) states MAL-BIND-K-PK and MAL-BIND-K-CT in addition. `eseed` covers `SHA256(ek)` and `ek_version`.
 
-**Derandomized encapsulation.** PedKEM feeds X-Wing with coins from a PRF instead of the system generator. This follows the hedging idea of [RFC 8937](https://www.rfc-editor.org/rfc/rfc8937): the coins depend on a long-term secret and on fresh randomness, so they are sound if either holds. It departs from the guidance of FIPS 203, Section 6, and a module validated to FIPS 203 may not offer the interface. The `x-wing` and `ml-kem` crates expose it under a `hazmat` feature and have no independent audit.
+**Derandomized encapsulation.** The encapsulation coins come from a PRF under `k_es`. This use of wallet key material and fresh randomness shares the hedging goal of [RFC 8937](https://www.rfc-editor.org/rfc/rfc8937). The randomness-failure argument assumes the wallet secret is still secure. The derandomized interface departs from the guidance of FIPS 203, Section 6. A validated module may omit it. The `x-wing` and `ml-kem` crates expose this interface under a `hazmat` feature.
 
-**Failed generator.** `r`, `eseed` and the prover's scalars are PRF outputs over the payment or the statement and over everything the generator returned, taken directly as fixed-width fields. If the generator repeats itself, or an adversary chooses its output, two attempts are unrelated unless all their inputs repeat. Then the attempt repeats bit for bit, which shows that the two amounts are equal; a sender without randomness cannot avoid that. `IKM` needs its entropy in every case. The prover is a port of the prover in `solana-zk-sdk` 7.0.1 that is maintained with the client; it has no independent audit. Its origin: the range-proof code of the SDK is based on the dalek-cryptography `bulletproofs` implementation (header of the module: "Copyright (c) 2018 Chain, Inc.", MIT licence); the SDK is under Apache-2.0. `NOTICE` points to both licence texts: Apache-2.0 in `LICENSE`, MIT in `LICENSES/MIT-bulletproofs.txt`.
+**Failed generator.** The blinding mask covers the full transfer draw. The coin derivation covers the resulting blinding, the payment, the nonce and the receiver key registration. Prover scalars depend on the proof statement, witness, `rho_pr`, wallet and index. All these inputs have fixed widths. Repeating a credit key under one receiver registration repeats the credit, exposing equality. The rest of the transaction may change, for example if the sender's available balance changed. See [DESIGN.md](DESIGN.md#57-randomness-failure) for the schedule condition.
 
-**Owner record.** The mask is a PRF output over `(mint, account, incarnation, new_seq, C_new)`. It repeats only for the same commitment, hence the same opening. There is no authentication tag: only the owner can write the record, the program checks that it was computed for the stored `available`, and the reader checks the opening against `available`.
+**Prover.** The client maintains a port of the `solana-zk-sdk` 7.0.1 range prover. The SDK code derives from the dalek-cryptography `bulletproofs` implementation (Copyright (c) 2018 Chain, Inc., MIT licence). The SDK is under Apache-2.0. `NOTICE` points to Apache-2.0 in `LICENSE` and MIT in `LICENSES/MIT-bulletproofs.txt`.
+
+**Owner record.** For positive sequences the mask is a PRF output over `(mint, account, incarnation, new_seq, C_new)`. Reusing the input requires reusing the commitment, hence the opening under classical binding. The program enforces the signed context and commitment. The owner checks the opening and anchor on recovery from an authenticated snapshot.
 
 **After a discrete-log break.** Commitments stop binding and range proofs stop being sound, so amounts stay hidden but tokens can be forged. The anchors `a` and `A` do not depend on discrete log; what a migration can build on them is discussed in [DESIGN.md](DESIGN.md#7-migration-and-q-day).
 
@@ -448,10 +470,17 @@ The protocol label `pedx1` is the same in every release. A release is identified
 
 | Tag | Formats |
 | --- | --- |
-| `v0.1.0` | the formats on which the devnet and mainnet measurements in [MEASUREMENTS.md](MEASUREMENTS.md) and the files in [`data`](data) were made |
+| `v0.1.0` | historical H4 mainnet data and original devnet run |
 | `v0.2.0` | the formats of that release |
 | `v0.3.0` | the formats of that release |
-| `v0.3.1` | this document |
+| `v0.3.1` | archived [devnet H3](data/devnet-v0.3.1) format |
+| `v0.3.2` | this document |
+
+v0.3.2 changes the client, program and account layout. Use the tag that produced a dataset to decode it. No in-place account upgrade or historical-data conversion is supplied.
+
+- The credit randomness now binds `rho_pr` alongside `rho` and `nonce`. The TransferPq encoding stays the same.
+- InitAccount establishes the canonical public sequence-zero record. ApplyPendingPq, WithdrawPq and the accepting ProcessSealedChunk trailer gain an eight-byte incarnation. TransferPq already carried it.
+- All Returns entering pending count toward `max_pending`. The new 72-byte overflow stack retains excess Returns at the live source. RequeueReturn moves a verified stack entry to pending. The extension is 528 bytes and a wrapped account is 600 bytes. Error codes 6030–6034 are new.
 
 v0.3.1 differs from v0.3.0 only in the client. The program is the same, and so are the instructions, the accounts and every value that the program or a receiver checks: credits and owner records built by either release open with the other, and proofs from either verify. What changes is what a sender derives from given inputs, so the two releases give different test vectors.
 

@@ -93,7 +93,7 @@ case "${1:-}" in
         rustup toolchain install "$(manifest_string fuzz-rust)" --profile minimal
         fuzz_version=$(manifest_string cargo-fuzz-version)
         if ! cargo_pinned fuzz --version 2>/dev/null | grep -Fxq "cargo-fuzz $fuzz_version"; then
-            cargo_pinned install cargo-fuzz --version "$fuzz_version" --locked --force
+            cargo_pinned install cargo-fuzz --version "$fuzz_version" --locked
         fi
         ;;
     fuzz)
@@ -104,7 +104,7 @@ case "${1:-}" in
         cargo "+$fuzz_rust" metadata --locked --manifest-path fuzz/Cargo.toml \
             --format-version 1 > /dev/null
         cargo "+$fuzz_rust" fuzz run wire target/fuzz-corpus -- \
-            -max_total_time="$seconds" -max_len=26912 \
+            -max_total_time="$seconds" -max_len=26920 \
             -artifact_prefix="$PWD/target/fuzz-artifacts/"
         ;;
     bench)

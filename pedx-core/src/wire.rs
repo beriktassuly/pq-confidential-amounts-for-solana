@@ -9,6 +9,7 @@ pub const SEAL: u8 = 4;
 pub const PROCESS: u8 = 5;
 pub const WITHDRAW: u8 = 6;
 pub const SET_MODE: u8 = 7;
+pub const REQUEUE_RETURN: u8 = 8;
 
 pub const ACTIVE: u8 = 0;
 pub const GRACE: u8 = 1;
@@ -16,6 +17,20 @@ pub const FROZEN: u8 = 2;
 
 /// Largest `max_pending` that InitAccount accepts; the smallest is 1.
 pub const MAX_PENDING_LIMIT: u64 = 256;
+
+/// Sequence zero is public. The owner signs Init, whose execution slot fixes
+/// the incarnation. The opening and salt are both canonical all-zero strings.
+pub fn initial_anchor(mint: &Bytes32, account: &Bytes32, incarnation: &[u8; 8]) -> Bytes32 {
+    crate::sha256(&[
+        &crate::tag::<13>(b"pedx1/anchor"),
+        mint,
+        account,
+        incarnation,
+        &[0; 8],
+        &[0; 40],
+        &[0; 32],
+    ])
+}
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -53,6 +68,7 @@ pub struct Apply {
     pub digest: Bytes32,
     pub exp_available: Bytes32,
     pub owner: OwnerWrite,
+    pub expected_incarnation: [u8; 8],
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -61,6 +77,16 @@ pub struct Withdraw {
     pub amount: [u8; 8],
     pub exp_available: Bytes32,
     pub owner: OwnerWrite,
+    pub expected_incarnation: [u8; 8],
+}
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+pub struct RequeueReturn {
+    pub expected_incarnation: [u8; 8],
+    pub prefix: Bytes32,
+    pub commitment: Bytes32,
+    pub meta: Bytes32,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -90,6 +116,7 @@ pub enum ChunkEntry<'a> {
 pub struct OwnerTrailer {
     pub exp_available: Bytes32,
     pub owner: OwnerWrite,
+    pub expected_incarnation: [u8; 8],
 }
 
 pub struct Chunk<'a> {
@@ -166,6 +193,7 @@ pub enum Instruction<'a> {
     Process(Chunk<'a>),
     Withdraw(&'a Withdraw),
     SetMode(u8),
+    RequeueReturn(&'a RequeueReturn),
 }
 
 impl<'a> Instruction<'a> {
@@ -179,6 +207,9 @@ impl<'a> Instruction<'a> {
             SEAL if payload.is_empty() => Some(Self::Seal),
             PROCESS => Chunk::parse(payload).map(Self::Process),
             WITHDRAW => bytemuck::try_from_bytes(payload).ok().map(Self::Withdraw),
+            REQUEUE_RETURN => bytemuck::try_from_bytes(payload)
+                .ok()
+                .map(Self::RequeueReturn),
             SET_MODE => match payload {
                 [mode @ ACTIVE..=FROZEN] => Some(Self::SetMode(*mode)),
                 _ => None,
@@ -227,6 +258,7 @@ pub struct AccountState {
     pub parked: HashLog,
     pub out_counter: [u8; 8],
     pub incarnation: [u8; 8],
+    pub return_overflow: HashLog,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -245,7 +277,11 @@ pub struct MintConfig {
     pub authority: Bytes32,
 }
 
-const _: () = assert!(core::mem::size_of::<AccountState>() == 456);
+const _: () = assert!(core::mem::size_of::<AccountState>() == 528);
+const _: () = assert!(core::mem::size_of::<Apply>() == 160);
+const _: () = assert!(core::mem::size_of::<Withdraw>() == 128);
+const _: () = assert!(core::mem::size_of::<OwnerTrailer>() == 120);
+const _: () = assert!(core::mem::size_of::<RequeueReturn>() == 104);
 const _: () = assert!(core::mem::size_of::<Transfer>() == 1332);
 const _: () = assert!(core::mem::size_of::<AcceptedEntry>() == 64);
 const _: () = assert!(core::mem::size_of::<ExcludedEntry>() == 105);

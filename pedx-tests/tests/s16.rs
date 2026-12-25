@@ -126,6 +126,7 @@ impl Fixture {
             .unwrap();
         let state = self.state().state;
         let apply = Apply {
+            expected_incarnation: state.incarnation,
             count: state.pending.log.count,
             digest: state.pending.log.digest,
             exp_available: state.pending.log.aggregate,
@@ -143,6 +144,7 @@ impl Fixture {
         self.instruction(
             wire::WITHDRAW,
             &Withdraw {
+                expected_incarnation: self.state().state.incarnation,
                 amount: amount.to_le_bytes(),
                 exp_available: points::subtract(
                     self.state().state.available,

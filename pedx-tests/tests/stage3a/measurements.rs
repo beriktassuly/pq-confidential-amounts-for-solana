@@ -124,6 +124,7 @@ fn instruction_cu_and_v1_size() {
     let proof = wallet.keys.prove_range_u64(&[(&remaining, 64)]).unwrap();
     let verify = ProofInstruction::VerifyBatchedRangeProofU64.encode_verify_proof(None, &proof);
     let withdraw = Withdraw {
+        expected_incarnation: vm.state(&wallet).state.incarnation,
         amount: 17u64.to_le_bytes(),
         exp_available: remaining.commitment().to_bytes(),
         owner: vm.owner_write(&wallet, &remaining),
@@ -137,6 +138,7 @@ fn instruction_cu_and_v1_size() {
     let withdraw_u64_stats = stats;
 
     let withdraw = Withdraw {
+        expected_incarnation: vm.state(&wallet).state.incarnation,
         amount: remaining.amount.to_le_bytes(),
         exp_available: pedx_core::points::IDENTITY,
         owner: vm.owner_write(&wallet, &public_opening(0)),

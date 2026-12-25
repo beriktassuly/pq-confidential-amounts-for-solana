@@ -10,6 +10,7 @@ pub(super) fn withdraw_pq(
         return Err(reject(PedxError::ZeroWithdraw));
     }
     let state = &mut account.state;
+    require_incarnation(state, withdraw.expected_incarnation)?;
     let new_seq = next_owner_seq(state, &withdraw.owner)?;
     let commitment = points::public_commitment(amount).ok_or(ProgramError::InvalidArgument)?;
     let remaining =

@@ -7,6 +7,7 @@ use pedx_core::{
     crypto::Opening,
     error::PedxError,
     journal::{self, Domain, HashLog},
+    points,
     wire::{self, ExcludedEntry, MintConfig, Withdraw},
 };
 use proptest::{prelude::*, test_runner::FileFailurePersistence};
@@ -106,14 +107,17 @@ fn check(vm: &Fixture, wallets: &[Wallet; USERS], model: &[Balance; USERS], mode
             u64::from_le_bytes(actual.pending.bucket_seq),
             expected.bucket
         );
-        if expected.seq == 0 {
-            // Init reserves the zero opening and leaves the owner record unset.
-            assert_eq!(actual.available, expected.available.commitment().to_bytes());
-            assert_eq!(actual.ae, [0; 40]);
-            assert_eq!(actual.anchor, [0; 32]);
-        } else {
-            vm.assert_opening(wallet, &expected.available);
-        }
+        vm.assert_opening(wallet, &expected.available);
+        assert!(
+            u64::from_le_bytes(actual.pending.log.count) <= u64::from_le_bytes(actual.max_pending)
+        );
+        // This generator starts with capacity 64 and creates at most 48 records.
+        assert_eq!(actual.return_overflow.count, [0; 8]);
+        assert_eq!(actual.return_overflow.aggregate, points::IDENTITY);
+        assert_eq!(
+            actual.return_overflow.digest,
+            Domain::Overflow.genesis(wallet.address.as_array(), &actual.incarnation, 0)
+        );
 
         assert_log(&actual.pending.log, &expected.pending);
         assert_log(&actual.parked, &expected.parked);
@@ -230,6 +234,7 @@ fn withdraw(vm: &Fixture, wallet: &Wallet, after: &Opening, amount: u64) -> Vec<
         wallet,
         wire::WITHDRAW,
         bytes_of(&Withdraw {
+            expected_incarnation: vm.state(wallet).state.incarnation,
             amount: amount.to_le_bytes(),
             exp_available: after.commitment().to_bytes(),
             owner: vm.owner_write(wallet, after),
@@ -467,6 +472,7 @@ fn step(
                 .iter()
                 .any(|entry| matches!(entry, Decision::Accept(_)))
                 .then(|| wire::OwnerTrailer {
+                    expected_incarnation: vm.state(wallet).state.incarnation,
                     exp_available: updated.available.commitment().to_bytes(),
                     owner: vm.owner_write(wallet, &updated.available),
                 });

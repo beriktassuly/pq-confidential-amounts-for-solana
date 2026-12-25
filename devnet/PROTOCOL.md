@@ -6,11 +6,11 @@ This is the measurement protocol: what was run, with which rules, and how a verd
 - **H4.** Latency from send to `finalized`. Devnet ran the Alpenglow consensus protocol during the runs; the 1 s threshold has no meaning under the earlier protocol.
 - **Mainnet, read only.** History depth of RPC providers and the lag of `finalized` behind `processed`.
 
-The runs described here were made with release v0.1.0. The client in this tree follows the v0.3.1 formats ([SPEC.md](../SPEC.md#versions)): it takes the incarnation of a source from the TransferPq data and does not parse v0.1.0 transfers. To repeat a step against the deployment in [`deployment.json`](deployment.json), use the tag `v0.1.0`.
+The original runs used release v0.1.0. Read the archived deployment in [`deployment.json`](deployment.json) with the `v0.1.0` client. The current client uses the [v0.3.2 account and instruction formats](../SPEC.md#versions). The archived H3 and H4 runs do not measure this release.
 
 Thresholds were fixed before collecting data. The method changed after data began to arrive, on 1 and 2 December 2026; each change is dated where it applies.
 
-On 9 and 13 December 2026 H3 was repeated on the v0.3.1 formats, with the same procedure and thresholds and on the public RPC only ([MEASUREMENTS.md](../MEASUREMENTS.md#h3-repeated-on-v031)). Its deployment is in [`data/devnet-v0.3.1/deployment.json`](../data/devnet-v0.3.1/deployment.json). The client of that run is the one in this tree at `b60d4b1`; where step 2 of the recovery below reads the incarnation of a source from the source's account, as the v0.1.0 client did, it takes the incarnation from the TransferPq data.
+On 9 and 13 December 2026 H3 was repeated on the v0.3.1 formats, with the same procedure and thresholds and on the public RPC only ([MEASUREMENTS.md](../MEASUREMENTS.md#h3-repeated-on-v031)). For that deployment use [`data/devnet-v0.3.1/deployment.json`](../data/devnet-v0.3.1/deployment.json) and the client at `b60d4b1`. Its recovery step 2 reads the source incarnation from the TransferPq data. The original v0.1.0 client read that field from the source account.
 
 ## Rules
 
@@ -32,7 +32,7 @@ On 9 and 13 December 2026 H3 was repeated on the v0.3.1 formats, with the same p
 
 1. `bash scripts/check.sh devnet-build` → `target/devnet/pedx_program.so`, built with the devnet-only instructions ([SPEC.md](../SPEC.md#devnet-only-instructions)).
 2. Fund the payer on devnet, then `solana program deploy target/devnet/pedx_program.so --url devnet` with the payer as upgrade authority.
-3. `pedx-devnet install PROGRAM OUT DEPLOY_SIGNATURE` creates, in one transaction, the mint configuration (BootstrapMint), the sender and receiver accounts (528 B each, BootstrapAccount + InitAccount, both owned by the payer) and a sender DepositPq of 10^6, then sends ApplyPendingPq. Sender public balance 10^9; receiver `max_pending = 256`, `ek_version = 1`.
+3. `pedx-devnet install PROGRAM OUT DEPLOY_SIGNATURE` creates, in one transaction, the mint configuration (BootstrapMint), the sender and receiver accounts (528 B each in the archived runs, 600 B in v0.3.2, BootstrapAccount + InitAccount, both owned by the payer) and a sender DepositPq of 10^6, then sends ApplyPendingPq. Sender public balance 10^9; receiver `max_pending = 256`, `ek_version = 1`.
 
 ## Credit series (H3, H4)
 

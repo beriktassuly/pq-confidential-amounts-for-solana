@@ -56,6 +56,26 @@ fn settlement_instructions_run_until_frozen() {
         check(blocked, dispatch(&setup, &mut account, &data, &mut []));
 
         let mut account = mock(&DST, DST_INC);
+        let item = wire::RequeueReturn {
+            expected_incarnation: DST_INC,
+            prefix: account.state.return_overflow.digest,
+            commitment: pt(3),
+            meta: [7; 32],
+        };
+        account
+            .state
+            .return_overflow
+            .append(Domain::Overflow, item.commitment, item.meta)
+            .unwrap();
+        let mut data = vec![wire::REQUEUE_RETURN];
+        data.extend_from_slice(bytes_of(&item));
+        check(blocked, dispatch(&setup, &mut account, &data, &mut []));
+        if !blocked {
+            assert_eq!(account.state.pending.log.aggregate, pt(3));
+            assert_eq!(account.state.return_overflow.count, [0; 8]);
+        }
+
+        let mut account = mock(&DST, DST_INC);
         account.state.available = pt(6);
         let data = withdraw_data(6, owner_write(0, 1));
         check(blocked, dispatch(&setup, &mut account, &data, &mut []));
@@ -64,6 +84,20 @@ fn settlement_instructions_run_until_frozen() {
             assert_eq!(account.public_balance, 6u64.to_le_bytes());
         }
     }
+}
+
+#[test]
+fn withdraw_requires_current_incarnation() {
+    let mut account = mock(&DST, DST_INC);
+    account.state.available = pt(6);
+    let before = account;
+    let mut data = withdraw_data(6, owner_write(0, 1));
+    *data.last_mut().unwrap() ^= 1;
+    assert_eq!(
+        dispatch(&Setup::new(wire::ACTIVE), &mut account, &data, &mut []),
+        Err(reject(PedxError::OwnerIncarnation))
+    );
+    assert_eq!(bytes_of(&account), bytes_of(&before));
 }
 
 #[test]
@@ -269,7 +303,7 @@ fn zero_deposit_is_refused() {
 }
 
 #[test]
-fn pending_quota_counts_only_ordinary_credits() {
+fn pending_quota_counts_all_credits() {
     let mut account = mock(&DST, DST_INC);
     account.state.max_pending = 2u64.to_le_bytes();
     let state = &mut account.state;
@@ -281,24 +315,21 @@ fn pending_quota_counts_only_ordinary_credits() {
     );
     assert_eq!(state.pending.log.count, 2u64.to_le_bytes());
 
-    // Two returns occupy the log but not the quota of one ordinary credit.
+    // A return takes the only slot in this bucket.
     let mut account = mock(&DST, DST_INC);
     account.state.max_pending = 1u64.to_le_bytes();
     let state = &mut account.state;
-    for meta in [[4; 32], [5; 32]] {
-        state
-            .pending
-            .log
-            .append(Domain::Pending, pt(4), meta)
-            .unwrap();
-    }
-    state.pending.return_count = 2u64.to_le_bytes();
-    append_credit(state, pt(6), [6; 32]).unwrap();
+    state
+        .pending
+        .log
+        .append(Domain::Pending, pt(4), [4; 32])
+        .unwrap();
+    state.pending.return_count = 1u64.to_le_bytes();
     assert_eq!(
         append_credit(state, pt(7), [7; 32]),
         Err(reject(PedxError::PendingFull))
     );
-    assert_eq!(state.pending.log.count, 3u64.to_le_bytes());
+    assert_eq!(state.pending.log.count, 1u64.to_le_bytes());
 }
 
 #[test]
@@ -319,6 +350,7 @@ fn apply_requires_the_exact_pending_snapshot_and_sequence() {
     }
     account.state.pending.return_count = 1u64.to_le_bytes();
     let snapshot = |state: &AccountState, seq: u64| wire::Apply {
+        expected_incarnation: state.incarnation,
         count: state.pending.log.count,
         digest: state.pending.log.digest,
         exp_available: pt(12),
@@ -326,12 +358,15 @@ fn apply_requires_the_exact_pending_snapshot_and_sequence() {
     };
 
     let mut wrong_count = snapshot(&account.state, 5);
+    let mut wrong_inc = snapshot(&account.state, 5);
+    wrong_inc.expected_incarnation[0] ^= 1;
     wrong_count.count = 1u64.to_le_bytes();
     let mut wrong_digest = snapshot(&account.state, 5);
     wrong_digest.digest[0] ^= 1;
     let mut wrong_available = snapshot(&account.state, 5);
     wrong_available.exp_available = pt(13);
     for (apply, error) in [
+        (wrong_inc, PedxError::OwnerIncarnation),
         (wrong_available, PedxError::AvailableMismatch),
         (wrong_count, PedxError::PendingSnapshot),
         (wrong_digest, PedxError::PendingSnapshot),
@@ -460,7 +495,7 @@ fn initial_state_sets_every_field_and_clears_the_rest() {
         max_pending: 9u64.to_le_bytes(),
     };
     let slot = 1234u64.to_le_bytes();
-    write_initial_state(&mut state, DST.as_array(), &init, &slot).unwrap();
+    write_initial_state(&mut state, MINT.as_array(), DST.as_array(), &init, &slot).unwrap();
 
     let digest = sha256(&[DST.as_array(), &slot]);
     let incarnation = *digest.first_chunk::<8>().unwrap();
@@ -469,15 +504,25 @@ fn initial_state_sets_every_field_and_clears_the_rest() {
     expected.ek_hash = init.ek_hash;
     expected.ek_version = init.ek_version;
     expected.max_pending = init.max_pending;
+    expected.anchor = wire::initial_anchor(MINT.as_array(), DST.as_array(), &incarnation);
     expected.pending.log = HashLog::empty(Domain::Pending, DST.as_array(), &incarnation, 0);
     expected.parked = HashLog::empty(Domain::Parked, DST.as_array(), &incarnation, 0);
+    expected.return_overflow = HashLog::empty(Domain::Overflow, DST.as_array(), &incarnation, 0);
     expected.incarnation = incarnation;
     assert_eq!(bytes_of(&state), bytes_of(&expected));
 
-    // The incarnation follows the slot, so a recreated account differs.
+    // The test changes the slot. Reinitialization is forbidden in the program.
     let mut later = AccountState::zeroed();
-    write_initial_state(&mut later, DST.as_array(), &init, &1235u64.to_le_bytes()).unwrap();
+    write_initial_state(
+        &mut later,
+        MINT.as_array(),
+        DST.as_array(),
+        &init,
+        &1235u64.to_le_bytes(),
+    )
+    .unwrap();
     assert_ne!(later.incarnation, state.incarnation);
+    assert_ne!(later.anchor, state.anchor);
 }
 
 #[test]
@@ -496,7 +541,7 @@ fn initial_state_requires_max_pending_in_range() {
             max_pending: max_pending.to_le_bytes(),
         };
         let mut state = AccountState::zeroed();
-        let result = write_initial_state(&mut state, DST.as_array(), &init, &slot);
+        let result = write_initial_state(&mut state, MINT.as_array(), DST.as_array(), &init, &slot);
         if accepted {
             result.unwrap();
             assert_eq!(state.max_pending, init.max_pending);

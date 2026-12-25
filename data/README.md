@@ -45,9 +45,11 @@ The client reads the receiver's history from the public devnet RPC and runs the 
 
 This works for as long as devnet keeps the receiver's history and the receiver does not apply its pending credits.
 
-For the repeat on v0.3.1, the receiver's root key is in [`devnet-v0.3.1/receiver-ikm.hex`](devnet-v0.3.1/receiver-ikm.hex), generated for that run and used nowhere else. The key that owned the receiver account was destroyed after the run. The credits use the v0.3.1 formats, so build the client from this tree, from the repository root:
+For the repeat on v0.3.1, the receiver's root key is in [`devnet-v0.3.1/receiver-ikm.hex`](devnet-v0.3.1/receiver-ikm.hex), generated for that run and used nowhere else. The key that owned the receiver account was destroyed after the run. The credits use the v0.3.1 formats, so use a separate checkout of v0.3.1. The v0.3.2 account and instruction decoder cannot read those accounts. Run from the repository root:
 
 ```bash
+git worktree add ../pedkem-v0.3.1 v0.3.1
+cd ../pedkem-v0.3.1
 export PEDX_DEVNET_RECEIVER_IKM="$(cat data/devnet-v0.3.1/receiver-ikm.hex)"
 cargo +1.97.1 run --locked --release --manifest-path devnet/client/Cargo.toml -- \
   recover public "$(jq -r .program_id data/devnet-v0.3.1/deployment.json)" "$(jq -r .receiver data/devnet-v0.3.1/deployment.json)" h3-public.json

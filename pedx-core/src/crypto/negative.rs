@@ -40,7 +40,7 @@ fn repeated_rho_does_not_cancel_blindings() {
                 blinding: PedersenOpening::new(Scalar::from_bytes_mod_order_wide(&rho)),
             }
         } else {
-            keys.hedge(&payment, &rho, &nonce)
+            keys.hedge(&payment, &rho, &nonce, &[0x63; 64])
         };
         credit.commitment()
     });
@@ -70,11 +70,11 @@ fn complementary_rho_does_not_cancel_blindings() {
     let complement = rho.map(|byte| !byte);
     let nonce = [0x91; 16];
     assert_ne!(
-        keys.blinding_mask(&payment, &rho, &nonce),
-        keys.blinding_mask(&payment, &complement, &nonce),
+        keys.blinding_mask(&payment, &rho, &nonce, &[0x63; 64]),
+        keys.blinding_mask(&payment, &complement, &nonce, &[0x63; 64]),
     );
-    let first = keys.hedge(&payment, &rho, &nonce);
-    let second = keys.hedge(&payment, &complement, &nonce);
+    let first = keys.hedge(&payment, &rho, &nonce, &[0x63; 64]);
+    let second = keys.hedge(&payment, &complement, &nonce, &[0x63; 64]);
     // For this fixed amount, check the equivalent relation on the two opening scalars.
     assert_ne!(
         first.blinding.get_scalar() + second.blinding.get_scalar(),
@@ -98,8 +98,8 @@ fn blinding_mask_depends_on_rho() {
     };
     let nonce = [0x91; 16];
     assert_ne!(
-        keys.blinding_mask(&payment, &[0x51; 64], &nonce),
-        keys.blinding_mask(&payment, &[0x52; 64], &nonce),
+        keys.blinding_mask(&payment, &[0x51; 64], &nonce, &[0x63; 64]),
+        keys.blinding_mask(&payment, &[0x52; 64], &nonce, &[0x63; 64]),
     );
 }
 

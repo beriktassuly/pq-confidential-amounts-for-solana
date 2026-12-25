@@ -84,6 +84,7 @@ fn mixed_suffixes_return_credit_to_sender_in_grace() {
         &[fixture::Decision::Exclude(b.entry), accept(&c.entry)],
         &[src.address],
         Some(wire::OwnerTrailer {
+            expected_incarnation: vm.state(&dst).state.incarnation,
             exp_available: c.credit.opening.commitment().to_bytes(),
             owner: vm.owner_write(&dst, &c.credit.opening),
         }),
@@ -125,6 +126,7 @@ fn mixed_suffixes_return_credit_to_sender_in_grace() {
         &[accept(&a.entry)],
         &[],
         Some(wire::OwnerTrailer {
+            expected_incarnation: vm.state(&dst).state.incarnation,
             exp_available: recipient_opening.commitment().to_bytes(),
             owner: vm.owner_write(&dst, &recipient_opening),
         }),
