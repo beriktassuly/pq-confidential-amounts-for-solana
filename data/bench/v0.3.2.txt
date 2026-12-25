@@ -1,0 +1,12 @@
+X-Wing encaps+decaps: n=10000 p50=0.471546 ms p99=0.937390 ms mean=0.552444 ms max=9.949573 ms
+CPU model: Intel(R) Core(TM) i5-8300H CPU @ 2.30GHz
+U64: PedKEM 22420.655 us, SDK 21663.530 us (200 runs each), median paired PedKEM/SDK 1.0397x (+3.97%)
+U128: PedKEM 33111.086 us, SDK 34813.391 us (200 runs each), median paired PedKEM/SDK 1.0935x (+9.35%)
+X-Wing encaps+decaps: n=10000 p50=0.428137 ms p99=1.039090 ms mean=0.488475 ms max=19.705825 ms
+CPU model: Intel(R) Core(TM) i5-8300H CPU @ 2.30GHz
+U64: PedKEM 11051.504 us, SDK 10771.312 us (200 runs each), median paired PedKEM/SDK 1.0171x (+1.71%)
+U128: PedKEM 21414.090 us, SDK 21064.720 us (200 runs each), median paired PedKEM/SDK 1.0160x (+1.60%)
+X-Wing encaps+decaps: n=10000 p50=0.410839 ms p99=0.717494 ms mean=0.424217 ms max=3.652756 ms
+CPU model: Intel(R) Core(TM) i5-8300H CPU @ 2.30GHz
+U64: PedKEM 10916.647 us, SDK 10656.222 us (200 runs each), median paired PedKEM/SDK 1.0276x (+2.76%)
+U128: PedKEM 22589.103 us, SDK 20433.633 us (200 runs each), median paired PedKEM/SDK 1.1011x (+10.11%)

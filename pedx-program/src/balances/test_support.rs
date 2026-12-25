@@ -43,8 +43,11 @@ pub(super) fn mock(key: &Address, incarnation: [u8; 8]) -> MockAccount {
     account.state.flags = INITIALIZED;
     account.state.max_pending = 64u64.to_le_bytes();
     account.state.incarnation = incarnation;
+    account.state.anchor = wire::initial_anchor(MINT.as_array(), key.as_array(), &incarnation);
     account.state.pending.log = HashLog::empty(Domain::Pending, key.as_array(), &incarnation, 0);
     account.state.parked = HashLog::empty(Domain::Parked, key.as_array(), &incarnation, 0);
+    account.state.return_overflow =
+        HashLog::empty(Domain::Overflow, key.as_array(), &incarnation, 0);
     account
 }
 
@@ -186,6 +189,7 @@ pub(super) fn chunk_data_with_available(
     if picks.iter().any(|pick| matches!(pick, Pick::Accept(_))) {
         data.extend_from_slice(&exp_available);
         data.extend_from_slice(bytes_of(owner));
+        data.extend_from_slice(&DST_INC);
     }
     data
 }
@@ -336,6 +340,7 @@ pub(super) fn deposit_data(amount: u64) -> Vec<u8> {
 
 pub(super) fn apply_data(account: &MockAccount, owner: OwnerWrite) -> Vec<u8> {
     let apply = wire::Apply {
+        expected_incarnation: account.state.incarnation,
         count: account.state.pending.log.count,
         digest: account.state.pending.log.digest,
         exp_available: points::add(account.state.available, account.state.pending.log.aggregate)
@@ -349,6 +354,7 @@ pub(super) fn apply_data(account: &MockAccount, owner: OwnerWrite) -> Vec<u8> {
 
 pub(super) fn withdraw_data(amount: u64, owner: OwnerWrite) -> Vec<u8> {
     let withdraw = wire::Withdraw {
+        expected_incarnation: DST_INC,
         amount: amount.to_le_bytes(),
         exp_available: points::IDENTITY,
         owner,

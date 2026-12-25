@@ -416,6 +416,7 @@ pub fn install(program: Address, output: &Path, deploy_signature: String) -> Res
         "unexpected setup deposit"
     );
     let apply = Apply {
+        expected_incarnation: state.incarnation,
         count: state.pending.log.count,
         digest: state.pending.log.digest,
         exp_available: opening.commitment().to_bytes(),
@@ -481,26 +482,8 @@ pub fn series(provider: &str, deployment: &Path, output: &Path, count: u32) -> R
         let state = account(&rpc, &program, &src)?.state;
         let seq = u64::from_le_bytes(state.anchor_seq);
         let available = sender
-            .open_balance(
-                mint.as_array(),
-                src.as_array(),
-                &state.incarnation,
-                seq,
-                &state.available,
-                &state.ae,
-            )
-            .context("sender balance opening is invalid")?;
-        ensure!(
-            state.anchor
-                == sender.balance_anchor(
-                    mint.as_array(),
-                    src.as_array(),
-                    &state.incarnation,
-                    seq,
-                    &available,
-                ),
-            "sender anchor mismatch"
-        );
+            .recover_balance(mint.as_array(), src.as_array(), &state)
+            .context("invalid sender owner record")?;
         let channel = Channel {
             mint: mint.to_bytes(),
             src: src.to_bytes(),
@@ -526,7 +509,7 @@ pub fn series(provider: &str, deployment: &Path, output: &Path, count: u32) -> R
             blinding: &available.blinding - &credit.opening.blinding,
         };
         let proof = sender
-            .prove_range_u128(&[(&remaining, 64), (&credit.opening, 64)])
+            .prove_transfer(&remaining, &credit)
             .map_err(|_| anyhow!("range proof creation failed"))?;
         let verify =
             ProofInstruction::VerifyBatchedRangeProofU128.encode_verify_proof(None, &proof);

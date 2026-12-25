@@ -51,7 +51,12 @@ pub(super) fn process(
         if mode != wire::ACTIVE {
             return Err(reject(PedxError::ModeBlocked));
         }
-        return initialize(&mut account_data.state, account.key.as_array(), init);
+        return initialize(
+            &mut account_data.state,
+            mint.key.as_array(),
+            account.key.as_array(),
+            init,
+        );
     }
     require_initialized(&account_data.state)?;
     match instruction {
@@ -69,6 +74,9 @@ pub(super) fn process(
         }
         Instruction::Withdraw(withdraw) if mode < wire::FROZEN => {
             owner::withdraw_pq(&mut account_data, withdraw, extra)
+        }
+        Instruction::RequeueReturn(item) if mode < wire::FROZEN => {
+            sealed::requeue_return(&mut account_data.state, account.key.as_array(), item)
         }
         _ => Err(reject(PedxError::ModeBlocked)),
     }
@@ -140,18 +148,24 @@ fn require_initialized(state: &AccountState) -> Result<(), ProgramError> {
     Ok(())
 }
 
-fn initialize(state: &mut AccountState, key: &Bytes32, init: &wire::Init) -> ProgramResult {
+fn initialize(
+    state: &mut AccountState,
+    mint: &Bytes32,
+    key: &Bytes32,
+    init: &wire::Init,
+) -> ProgramResult {
     if state.flags != [0; 4] {
         return Err(ProgramError::AccountAlreadyInitialized);
     }
     let slot = Clock::get()?.slot.to_le_bytes();
-    write_initial_state(state, key, init, &slot)
+    write_initial_state(state, mint, key, init, &slot)
 }
 
 /// Fills a fresh account. Split from `initialize` so that host tests can
 /// supply the slot that the Clock sysvar provides on chain.
 fn write_initial_state(
     state: &mut AccountState,
+    mint: &Bytes32,
     key: &Bytes32,
     init: &wire::Init,
     slot: &[u8; 8],
@@ -168,12 +182,14 @@ fn write_initial_state(
         ek_hash: init.ek_hash,
         ek_version: init.ek_version,
         max_pending: init.max_pending,
+        anchor: wire::initial_anchor(mint, key, &incarnation),
         pending: Pending {
             log: HashLog::empty(Domain::Pending, key, &incarnation, 0),
             return_count: [0; 8],
             bucket_seq: [0; 8],
         },
         parked: HashLog::empty(Domain::Parked, key, &incarnation, 0),
+        return_overflow: HashLog::empty(Domain::Overflow, key, &incarnation, 0),
         incarnation,
         ..bytemuck::Zeroable::zeroed()
     };
@@ -204,10 +220,7 @@ fn append_credit(
     commitment: Bytes32,
     meta: Bytes32,
 ) -> Result<(), ProgramError> {
-    let ordinary_count = u64::from_le_bytes(state.pending.log.count)
-        .checked_sub(u64::from_le_bytes(state.pending.return_count))
-        .ok_or(ProgramError::InvalidAccountData)?;
-    if ordinary_count >= u64::from_le_bytes(state.max_pending) {
+    if pending_full(state) {
         return Err(reject(PedxError::PendingFull));
     }
     state
@@ -215,6 +228,17 @@ fn append_credit(
         .log
         .append(Domain::Pending, commitment, meta)
         .ok_or(ProgramError::InvalidAccountData)
+}
+
+fn pending_full(state: &AccountState) -> bool {
+    u64::from_le_bytes(state.pending.log.count) >= u64::from_le_bytes(state.max_pending)
+}
+
+fn require_incarnation(state: &AccountState, expected: [u8; 8]) -> ProgramResult {
+    if expected != state.incarnation {
+        return Err(reject(PedxError::OwnerIncarnation));
+    }
+    Ok(())
 }
 
 fn next_owner_seq(state: &AccountState, write: &OwnerWrite) -> Result<[u8; 8], ProgramError> {
@@ -239,6 +263,7 @@ fn apply_pending(
     key: &Bytes32,
     apply: &wire::Apply,
 ) -> Result<(), ProgramError> {
+    require_incarnation(state, apply.expected_incarnation)?;
     if (apply.count, apply.digest) != (state.pending.log.count, state.pending.log.digest) {
         return Err(reject(PedxError::PendingSnapshot));
     }

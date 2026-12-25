@@ -32,6 +32,11 @@ pub enum PedxError {
     MaxPendingRange = 6027,
     ZeroDeposit = 6028,
     AvailableMismatch = 6029,
+    OwnerIncarnation = 6030,
+    OverflowEmpty = 6031,
+    OverflowDigest = 6032,
+    OverflowGenesis = 6033,
+    OverflowAggregate = 6034,
 }
 
 impl PedxError {

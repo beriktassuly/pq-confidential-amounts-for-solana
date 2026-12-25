@@ -3,8 +3,10 @@ use bytemuck::{Pod, Zeroable};
 
 const PENDING_GENESIS: [u8; 19] = tag(b"pedx1/pend-genesis");
 const PARKED_GENESIS: [u8; 19] = tag(b"pedx1/park-genesis");
+const OVERFLOW_GENESIS: [u8; 23] = tag(b"pedx1/overflow-genesis");
 const PENDING_APPEND: [u8; 11] = tag(b"pedx1/pend");
 const PARKED_APPEND: [u8; 11] = tag(b"pedx1/park");
+const OVERFLOW_APPEND: [u8; 15] = tag(b"pedx1/overflow");
 const DEPOSIT: [u8; 14] = tag(b"pedx1/deposit");
 const TRANSFER: [u8; 15] = tag(b"pedx1/transfer");
 const TRANSFER_BODY: [u8; 20] = tag(b"pedx1/transfer-body");
@@ -14,21 +16,24 @@ const META: [u8; 11] = tag(b"pedx1/meta");
 pub enum Domain {
     Pending,
     Parked,
+    Overflow,
 }
 
 impl Domain {
     pub fn genesis(self, account: &Bytes32, incarnation: &[u8; 8], seq: u64) -> Bytes32 {
-        let tag = match self {
+        let tag: &[u8] = match self {
             Self::Pending => &PENDING_GENESIS,
             Self::Parked => &PARKED_GENESIS,
+            Self::Overflow => &OVERFLOW_GENESIS,
         };
         sha256(&[tag, account, incarnation, &seq.to_le_bytes()])
     }
 
     pub fn fold(self, prefix: &Bytes32, commitment: &Bytes32, meta: &Bytes32) -> Bytes32 {
-        let tag = match self {
+        let tag: &[u8] = match self {
             Self::Pending => &PENDING_APPEND,
             Self::Parked => &PARKED_APPEND,
+            Self::Overflow => &OVERFLOW_APPEND,
         };
         sha256(&[tag, prefix, commitment, meta])
     }

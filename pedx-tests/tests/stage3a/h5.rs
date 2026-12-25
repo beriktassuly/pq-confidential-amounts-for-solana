@@ -102,6 +102,7 @@ fn process_batch(n: usize, excluded: bool, together: bool) -> Stats {
     }
     let opening = public_opening(if excluded { 0 } else { n as u64 });
     let trailer = (!excluded).then(|| OwnerTrailer {
+        expected_incarnation: vm.state(&dst).state.incarnation,
         exp_available: opening.commitment().to_bytes(),
         owner: vm.owner_write(&dst, &opening),
     });
@@ -127,7 +128,7 @@ fn h5_v1_capacity_cost_and_transaction_ratio() {
     let dst = vm.wallet(21, 0);
     let (n, size, oversize) = capacity(&vm, &dst, false);
     let (combined_n, combined_size, combined_oversize) = capacity(&vm, &dst, true);
-    for (together, expected) in [(false, (4013, 4151, 4051)), (true, (4021, 4159, 4059))] {
+    for (together, expected) in [(false, (4013, 4151, 4059)), (true, (4021, 4159, 4067))] {
         let excluded_27 = chunk_size(&vm, &dst, 27, false, together);
         let excluded_28 = chunk_size(&vm, &dst, 28, false, together);
         let mixed_27 = chunk_size(&vm, &dst, 26, true, together);

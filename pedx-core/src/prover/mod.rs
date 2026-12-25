@@ -6,7 +6,7 @@ use solana_zk_elgamal_proof_interface::proof_data::{
 use solana_zk_sdk_pod::encryption::pedersen::PodPedersenCommitment;
 use zeroize::Zeroizing;
 
-use crate::crypto::{Opening, RootKeys};
+use crate::crypto::{Opening, PreparedCredit, RootKeys};
 
 #[cfg(test)]
 pub(crate) use scalars::prover_scalar;
@@ -54,7 +54,18 @@ impl RootKeys {
         Ok(BatchedRangeProofU64Data { context, proof })
     }
 
-    /// Prove ranges whose bit lengths sum to 128, in commitment order.
+    /// Prove the two 64-bit ranges using the proof entropy bound into this credit.
+    pub fn prove_transfer(
+        &self,
+        remaining: &Opening,
+        credit: &PreparedCredit,
+    ) -> Result<BatchedRangeProofU128Data, ProverError> {
+        let entries = [(remaining, 64), (&credit.opening, 64)];
+        let (context, proof, _) = self.prove_range_with_entropy(&entries, 128, &credit.rho_pr)?;
+        Ok(BatchedRangeProofU128Data { context, proof })
+    }
+
+    /// Standalone U128 proof with fresh entropy. Use `prove_transfer` for TransferPq.
     pub fn prove_range_u128(
         &self,
         entries: &[(&Opening, u8)],

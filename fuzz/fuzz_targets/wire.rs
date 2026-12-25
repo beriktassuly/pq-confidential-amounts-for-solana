@@ -27,6 +27,9 @@ fuzz_target!(|data: &[u8]| {
         Instruction::Withdraw(fields) => {
             assert_eq!((*opcode, payload), (wire::WITHDRAW, bytes_of(fields)));
         }
+        Instruction::RequeueReturn(fields) => {
+            assert_eq!((*opcode, payload), (wire::REQUEUE_RETURN, bytes_of(fields)));
+        }
         Instruction::SetMode(mode) => {
             assert!(mode <= wire::FROZEN);
             assert_eq!((*opcode, payload), (wire::SET_MODE, &[mode][..]));

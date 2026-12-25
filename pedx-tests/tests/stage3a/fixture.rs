@@ -171,6 +171,13 @@ impl Fixture {
         assert_eq!(
             wallet
                 .keys
+                .recover_balance(MINT.as_array(), wallet.address.as_array(), &state)
+                .as_ref(),
+            Some(opening),
+        );
+        assert_eq!(
+            wallet
+                .keys
                 .open_balance(
                     MINT.as_array(),
                     wallet.address.as_array(),
@@ -197,6 +204,7 @@ impl Fixture {
     pub fn apply_ix(&self, wallet: &Wallet, opening: &Opening) -> Instruction {
         let pending = self.state(wallet).state.pending.log;
         let apply = Apply {
+            expected_incarnation: self.state(wallet).state.incarnation,
             count: pending.count,
             digest: pending.digest,
             exp_available: opening.commitment().to_bytes(),
@@ -279,10 +287,7 @@ impl Fixture {
             amount: available.amount.checked_sub(amount).unwrap(),
             blinding: &available.blinding - &credit.opening.blinding,
         };
-        let proof = src
-            .keys
-            .prove_range_u128(&[(&remaining, 64), (&credit.opening, 64)])
-            .unwrap();
+        let proof = src.keys.prove_transfer(&remaining, &credit).unwrap();
         let verify =
             ProofInstruction::VerifyBatchedRangeProofU128.encode_verify_proof(None, &proof);
         let envelope = &credit.envelope;

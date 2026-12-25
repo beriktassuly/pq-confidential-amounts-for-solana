@@ -1,5 +1,5 @@
 //! Domain separation and unambiguous encoding of every PRF, KDF and SHA-256
-//! input of the protocol (SPEC.md, release v0.3.0).
+//! input of the protocol (SPEC.md, release v0.3.2).
 //!
 //! `FORMATS` states, for every derivation, the function and its key, the
 //! label and the fixed-width fields. The tests check that
@@ -8,9 +8,8 @@
 //! * two formats of one function (SHA-256, or HKDF-Expand under one key) can
 //!   never produce the same input: their labels differ, or their lengths do;
 //! * every subkey is used with exactly one label and one output length;
-//! * the two anchors end in their 32-byte secret;
-//! * the table describes the code: every value of `vectors/pedx-protocol.txt`
-//!   is recomputed from the table alone and compared byte for byte.
+//! * both anchors end in their 32-byte salt (public zero at Init);
+//! * example derivations match the corresponding protocol vectors.
 
 use std::collections::HashMap;
 
@@ -107,6 +106,20 @@ const FORMATS: &[Format] = &[
         function: Function::Sha256,
         label: Some("pedx1/park-genesis"),
         fields: &[("account", 32), ("incarnation", 8), ("bucket_seq", 8)],
+        output: 32,
+    },
+    Format {
+        name: "overflow_genesis",
+        function: Function::Sha256,
+        label: Some("pedx1/overflow-genesis"),
+        fields: &[("account", 32), ("incarnation", 8), ("bucket_seq", 8)],
+        output: 32,
+    },
+    Format {
+        name: "overflow_append",
+        function: Function::Sha256,
+        label: Some("pedx1/overflow"),
+        fields: &[("digest", 32), ("C", 32), ("meta", 32)],
         output: 32,
     },
     Format {
@@ -207,6 +220,7 @@ const FORMATS: &[Format] = &[
             ("x", 8),
             ("nonce", 16),
             ("rho", 64),
+            ("rho_pr", 64),
         ],
         output: 64,
     },
@@ -372,7 +386,7 @@ fn plain_digests_and_anchors() {
     assert_eq!(untagged, ["ct_hash", "ek_hash", "incarnation"]);
     for name in ["credit_anchor", "owner_anchor"] {
         let last = format_of(name).fields.last().expect("fields");
-        assert_eq!(last.1, 32, "{name} must end in its 32-byte secret");
+        assert_eq!(last.1, 32, "{name} must end in its 32-byte salt");
     }
 }
 
@@ -381,7 +395,7 @@ fn prover_input_length_determines_the_number_of_openings() {
     let format = format_of("prover_scalar");
     let tag = tagged("pedx1/prover-scalar").len();
     let fixed = tag + 264 + 64 + 4;
-    assert_eq!(format_of("r_mask").input_len(), 200);
+    assert_eq!(format_of("r_mask").input_len(), 264);
     assert_eq!(format_of("eseed").input_len(), 200);
     assert_eq!(format.input_len(), fixed + 40);
     let untagged: Vec<usize> = FORMATS
@@ -496,6 +510,7 @@ fn table_reproduces_the_protocol_vectors() {
     let version = 7u32.to_le_bytes();
     let rho = [0x44u8; 64];
     let nonce = [0x55u8; 16];
+    let transfer_entropy = [0x66u8; 64];
     let amount = 67u64.to_le_bytes();
     let counter = 5u64.to_le_bytes();
     let incarnation = 0x1020_3040_5060_7080u64.to_le_bytes();
@@ -514,8 +529,18 @@ fn table_reproduces_the_protocol_vectors() {
     let mask = prf(
         "r_mask",
         v.get("k_r"),
-        &[&mint, &src, &counter, &dst, &amount, &nonce, &rho],
+        &[
+            &mint,
+            &src,
+            &counter,
+            &dst,
+            &amount,
+            &nonce,
+            &rho,
+            &transfer_entropy,
+        ],
     );
+    assert_eq!(mask, v.get("r_mask"));
     let r = reduce(&xor(&rho, &mask));
     assert_eq!(r, v.get("r"));
     let eseed = prf(
@@ -596,7 +621,34 @@ fn table_reproduces_the_protocol_vectors() {
         &[park_genesis.as_slice(), v.get("C"), meta_return.as_slice()],
     );
     assert_eq!(park_append, v.get("park_append"));
+    let overflow_genesis = sha(
+        "overflow_genesis",
+        &[&src, &incarnation, &0u64.to_le_bytes()],
+    );
+    assert_eq!(overflow_genesis, v.get("overflow_genesis"));
+    let overflow_append = sha(
+        "overflow_append",
+        &[
+            overflow_genesis.as_slice(),
+            v.get("C"),
+            meta_return.as_slice(),
+        ],
+    );
+    assert_eq!(overflow_append, v.get("overflow_append"));
 
+    let initial = sha(
+        "owner_anchor",
+        &[
+            &mint,
+            &dst,
+            &incarnation,
+            &[0; 8],
+            &[0; 8],
+            &[0; 32],
+            &[0; 32],
+        ],
+    );
+    assert_eq!(initial, v.get("A0"));
     // Owner record of `dst` for the credit's own opening, expected_seq = 8.
     let seq = 9u64.to_le_bytes();
     let owner_pad = prf(

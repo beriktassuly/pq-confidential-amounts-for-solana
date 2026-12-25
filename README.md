@@ -1,15 +1,15 @@
 # pq-confidential-amounts-for-solana
 
-**PedKEM** (Pedersen commitments + a KEM; code name `pedx`) keeps Solana Token-2022 confidential amounts private against an adversary who records the ledger today and obtains a quantum computer later ("harvest now, decrypt later", HNDL).
+**PedKEM v0.3.2** (Pedersen commitments + a KEM; code name `pedx`) keeps Solana Token-2022 confidential amounts private against an adversary who records the ledger today and obtains a quantum computer later ("harvest now, decrypt later", HNDL).
 
-On chain, PedKEM keeps amounts only as Pedersen commitments, which hide them without any computational assumption. The opening of each commitment travels to the receiver through a key encapsulation mechanism; this repository instantiates it with [X-Wing](https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem-11) (ML-KEM-768 + X25519). It holds a working Solana program, the client cryptography, tests and measurements.
+The program performs amount arithmetic on Pedersen commitments. The ledger also carries the encapsulation, masked openings and hash anchors. The opening of each commitment travels to the receiver through a key encapsulation mechanism; this repository instantiates it with [X-Wing](https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem-11) (ML-KEM-768 + X25519). It holds a working Solana program, the client cryptography, tests and measurements.
 
 PedKEM protects the *confidentiality of amounts* only. It does not make Solana post-quantum: signatures, range-proof soundness and the binding of commitments still rest on discrete logarithms. See [Limitations](#limitations).
 
 > [!WARNING]
 > Research prototype. Not audited. Do not use with real funds. Token accounts are mocked; the program is not integrated into Token-2022.
 
-PedKEM verifies range proofs with the native ZK ElGamal Proof Program. That program was disabled on mainnet-beta on 19 June 2025 (epoch 805) after a vulnerability report ([post-mortem](https://solana.com/news/post-mortem-june-25-2025)) and re-enabled in June 2026. All on-chain measurements in this repository ran on devnet, because the prototype uses mock accounts.
+PedKEM verifies range proofs with the native ZK ElGamal Proof Program. That program was disabled on mainnet-beta on 19 June 2025 (epoch 805) after a vulnerability report ([post-mortem](https://solana.com/news/post-mortem-june-25-2025)) and re-enabled in June 2026. Program costs and transaction sizes come from local LiteSVM. The older network experiments used devnet for transfers and read-only mainnet queries for history availability.
 
 ## Problem
 
@@ -21,15 +21,15 @@ Copies are easy to get. The complete ledger from genesis is published as a publi
 
 ## Idea
 
-PedKEM leaves on chain only data that stays hidden from a quantum adversary, and moves the part that must be decryptable off the discrete-log assumption.
+Future amount privacy is conditional on the key-generation, KEM, PRF and proof assumptions in [DESIGN.md](DESIGN.md). Use an independent 64-byte master secret per wallet for this security profile.
 
 - **Amount on chain.** A Pedersen commitment `C = x·G + r·H`. For a uniformly random `r` it is perfectly hiding. The native range proofs already work on such commitments.
 - **Opening for the receiver.** The sender encapsulates to the receiver's X-Wing key and masks `(x, r)` with a key derived from the shared secret and from the payment context (mint, source, receiver, `C`, key version, nonce). A SHA-256 anchor `a` commits to the opening.
 - **No proof that the ciphertext is well formed.** Such a proof would be the expensive part of a post-quantum design. PedKEM replaces it with a rule: a credit does not enter the receiver's balance until the receiver has checked it.
 - **Receiver protection.** Credits enter a hash-chained *pending* log. The receiver reads them from transaction history, opens them off chain, then either applies the whole log or seals it and processes it in chunks. A credit the receiver cannot open is excluded: it goes back to its sender, or is parked if the sender's account is gone, and does not enter the receiver's balance.
-- **Owner balance.** The opening of `available` is stored on chain masked in 40 bytes (`ae`), with a SHA-256 anchor `A`, so the owner needs only the account and its key to recover it.
+- **Owner balance.** The opening of `available` is stored on chain masked in 40 bytes (`ae`), with a SHA-256 anchor `A`, bound to the mint, account, incarnation, next sequence and commitment. At sequence zero the authorized Init fixes the public opening (0,0) and its canonical anchor. Recovery checks the authenticated account snapshot, including that special case.
 
-A transfer is therefore final only when the receiver accepts it. Until then the receiver can return it.
+A transfer debits the sender at execution. Without receiver action the credit stays pending. An exclusion returns a transfer to the original live source incarnation. If its pending bucket is full, the return enters the source's authenticated overflow log. Its owner can requeue it after making room. An excluded Return and a transfer whose source is no longer live go to the processing account's parked log. Deposits cannot be excluded.
 
 ```mermaid
 sequenceDiagram
@@ -76,9 +76,9 @@ A discrete-log break does not reveal amounts. It does let an attacker open a com
 
 ## Results
 
-Hypotheses and refutation thresholds were written down before measuring. Method changes made after data began to arrive are dated in [devnet/PROTOCOL.md](devnet/PROTOCOL.md).
+[MEASUREMENTS.md](MEASUREMENTS.md) distinguishes the current local runs from earlier measurements. [devnet/PROTOCOL.md](devnet/PROTOCOL.md) documents changes made during data collection. There is no network recovery measurement for v0.3.2.
 
-The devnet and mainnet measurements (H3, H4 and the mainnet probes) and the files in [`data`](data) outside `data/devnet-v0.3.1` were made on release v0.1.0. Releases v0.2.0, v0.3.0 and v0.3.1 changed the formats ([SPEC.md](SPEC.md#versions)). H3 was repeated on v0.3.1 ([MEASUREMENTS.md](MEASUREMENTS.md#h3-repeated-on-v031)); H4 and the mainnet probes were not repeated.
+The devnet and mainnet measurements (H3, H4 and the mainnet probes) and the files in [`data`](data) outside `data/devnet-v0.3.1` were made on release v0.1.0. Releases through v0.3.2 changed the formats ([SPEC.md](SPEC.md#versions)). H3 was repeated on v0.3.1 ([MEASUREMENTS.md](MEASUREMENTS.md#h3-repeated-on-v031)); H4 and the mainnet probes were not repeated.
 
 Environment: LiteSVM 0.18.2 with the Agave 4.3.2 runtime, SBPF v3, v1 transactions ([SIMD-0385](https://github.com/solana-foundation/solana-improvement-documents/blob/main/proposals/0385-transaction-v1.md), active on mainnet-beta since 15 September 2026). Details: [MEASUREMENTS.md](MEASUREMENTS.md).
 
@@ -89,21 +89,21 @@ Environment: LiteSVM 0.18.2 with the Agave 4.3.2 runtime, SBPF v3, v1 transactio
 | H2 | Native proofs work on bare commitments | yes, except the identity point → rule S16 | ✅ with limit |
 | H3 | Receiver recovers all credits from RPC history | devnet, v0.1.0: 200 of 200 on both RPCs, 61 h after the first credit; again at 127 h. v0.3.1: 200 of 200 on the public RPC, 91 h after the first credit | ✅ on devnet (v0.1.0 and v0.3.1) |
 | H4 | Median send → finalized ≤ 1 s | devnet: public RPC 0.62–0.93 s (31 observed sends of 44); Helius 0.68–1.06 s | ✅ public, undetermined Helius |
-| H5 | ≥ 26 exclusions per chunk, cost within limits | 27, with or without Seal; 875 / 2,589 CU per record | ✅ |
+| H5 | ≥ 26 exclusions per chunk, cost within limits | 27, with or without Seal; 880 / 2,618 CU per record | ✅ |
 | H6 | X-Wing encaps + decaps under 5 ms | 0.514 ms p50 native; 0.829 ms p50 WASM (Node.js) | ✅ native |
 | H7 | `ae` mask safe under `seq` reuse | holds by construction; regression test: 0 of 128 pairs leak | ✅ test |
 
-Key numbers: TransferPq data 1,333 B; transfer 204,317 CU, of which 200,000 is the native U128 check; account state 456 B. A Token-2022 confidential transfer in the same environment, with its proofs in the same transaction, takes 238,220 CU, of which 222,800 are native proofs ([MEASUREMENTS.md](MEASUREMENTS.md#token-2022-confidential-transfers)).
+Key numbers: TransferPq data 1,333 B; transfer 204,307 CU, of which 200,000 is the native U128 check; account state 528 B. A Token-2022 confidential transfer in the same environment, with its proofs in the same transaction, takes 238,220 CU, of which 222,800 are native proofs ([MEASUREMENTS.md](MEASUREMENTS.md#token-2022-confidential-transfers)).
 
-Test strength: 176 mutants in the wire parser and the host-testable program functions, of which 8 did not compile and the other 168 were caught; 10,000 state-machine sequences per weekly run; 72.9 M fuzz inputs on the wire parser (v0.1.0). Scope and gaps: [MEASUREMENTS.md](MEASUREMENTS.md#test-strength).
+The v0.3.2 local run passed 68 workspace tests, 41 overlapping bootstrap program tests and 39 CU tests. Of 184 mutations, 176 were caught and eight did not compile. The 10,000-sequence state-machine run used the v0.3.1 format and the 72.9 M parser inputs are from v0.1.0. See [scope and gaps](MEASUREMENTS.md#test-strength).
 
 ## Limitations
 
 - **No Token-2022 integration.** Owner, mint and public balance are mock fields of the test account.
 - **No auditor, no confidential fees.** Without a proof about the ciphertext, an auditor's copy of an opening could not be checked on chain. The fee proofs are measured in a separate experiment only.
 - **Soundness is not post-quantum.** After a discrete-log break, commitments stop binding and range proofs stop being sound.
-- **The receiver needs transaction history.** To move a bucket of credits, the receiver needs the instruction data of every record in it. One unavailable record blocks the whole bucket. The on-chain digest authenticates what the RPC returns, so a provider can withhold history but cannot forge it.
-- **The sender needs history too.** To reopen a returned credit, the sender needs its own records or its own past transactions.
+- **The receiver needs transaction history.** To move a bucket of credits, the receiver needs the instruction data of every record in it. One unavailable record blocks the whole bucket. The client must authenticate the target snapshot separately. Given its count and digest, the log checks supplied history for integrity, without guaranteeing availability or freshness.
+- **The sender needs history too.** Keep the signed outgoing opening and anchor material until settlement. The transaction and a wallet key alone need not reconstruct the original random inputs. A migration claim may also require the original receiver key, its version and the link from the Return to the original transaction.
 - **Key distribution is not specified.** The account stores only a hash of the receiver's 1,216-byte encapsulation key. In the devnet runs the sender derived that key from the receiver's secret, which is a test shortcut.
 - **No key rotation.** `ek_version` is set once, at InitAccount.
 - **Griefing.** Anyone can fill a receiver's pending log up to `max_pending` with credits the receiver cannot open. The credits return to the attacker, so the attack costs only fees. The receiver clears at least 26 such credits per transaction (H5), but honest senders see `PendingFull` in the meantime.
@@ -111,7 +111,7 @@ Test strength: 176 mutants in the wire parser and the host-testable program func
 - **H3 is a devnet result**, on v0.1.0 and again on v0.3.1, each time for 200 transfer credits from one sender to a receiver that had not applied before. The v0.3.1 run used one RPC provider, the public one. The mainnet probes test block and transaction availability by slot, not the per-address index that recovery uses.
 - **H4 is undetermined on Helius**, and the public verdict rests on the 31 observed sends of 44.
 - **WASM timing** was measured under Node.js, not in a browser.
-- **Unaudited dependencies.** The `x-wing` and `ml-kem` crates have no independent audit. PedKEM calls X-Wing's derandomized encapsulation through the crates' `hazmat` API, with coins from a keyed PRF over fresh randomness. FIPS 203 reserves the underlying derandomized ML-KEM interface for testing; the argument for this use is in [DESIGN.md](DESIGN.md#56-hedged-encapsulation-and-fips-203).
+- **Unaudited dependencies.** No independent audit of the specific builds used here is claimed. PedKEM calls X-Wing's derandomized encapsulation through the crates' `hazmat` API, with coins from a keyed PRF over fresh randomness. FIPS 203 reserves the underlying derandomized ML-KEM interface for testing; the argument for this use is in [DESIGN.md](DESIGN.md#56-hedged-encapsulation-and-fips-203).
 - **Proof sketches only.** The security argument in [DESIGN.md](DESIGN.md) consists of proof sketches under stated assumptions. It has not been peer reviewed.
 
 ## Repository
@@ -129,11 +129,12 @@ Test strength: 176 mutants in the wire parser and the host-testable program func
 
 ## Reproduce
 
-Tested on Linux x86-64. You need `bash`, `curl`, `git`, a C toolchain, `python3`, and network access: `setup` installs `rustup` if it is missing, and `cu` downloads the pinned Agave release and the SBF platform tools on first run. Toolchain versions are pinned in [`Cargo.toml`](Cargo.toml) under `[workspace.metadata.pedx]` and `[workspace.metadata.solana]`.
+For the release binaries, run `bash scripts/elf.sh` on a clean Linux checkout with Git and Docker. It builds the committed sources twice and checks both ordinary and bootstrap hashes. The test commands below use Linux x86-64. You need `bash`, `curl`, `git`, a C toolchain, `python3`, and network access: `setup` installs `rustup` if it is missing, and `cu` downloads the pinned Agave release and the SBF platform tools on first run. Toolchain versions are pinned in [`Cargo.toml`](Cargo.toml) under `[workspace.metadata.pedx]` and `[workspace.metadata.solana]`.
 
 ```bash
 bash scripts/check.sh setup        # pinned Rust with rustfmt and clippy
 bash scripts/check.sh native       # fmt, clippy, host tests
+bash scripts/elf.sh                # two clean Docker builds per variant, compare SHA-256
 bash scripts/check.sh cu           # SBF build, LiteSVM tests, CU and size baselines
 bash scripts/check.sh properties   # state-machine properties (PROPTEST_CASES, default 4)
 bash scripts/check.sh negative     # each weakened variant must fail its test
@@ -145,7 +146,7 @@ bash scripts/check.sh fuzz-setup && bash scripts/check.sh fuzz
 
 Run `cu` before `properties`: the property tests load the SBF binary that `cu` builds. `fuzz` runs for 20 s unless `PEDX_FUZZ_SECONDS` says otherwise.
 
-A step passes when it exits with status 0. `cu` fails if any compute-unit or size figure differs from [`pedx-tests/baselines`](pedx-tests/baselines). Timing numbers depend on the machine; compute units and sizes do not.
+A step passes when it exits with status 0. `cu` checks the listed PedKEM regression rows exactly against [`pedx-tests/baselines`](pedx-tests/baselines). The Token-2022 comparison prints its measurements. Timings depend on the host. ELF hashes require the fixed toolchain, registry path and clean directories.
 
 Further steps:
 
@@ -188,7 +189,7 @@ PedKEM builds on, and should be read against, the following.
 - **HNDL on public ledgers:** [Mascelli and Rodden, Federal Reserve FEDS 2025-093](https://www.federalreserve.gov/econres/feds/harvest-now-decrypt-later-examining-post-quantum-cryptography-and-the-data-privacy-risks-for-distributed-ledger-networks.htm).
 - **Building blocks:** [X-Wing](https://eprint.iacr.org/2024/039), [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), [Bulletproofs](https://eprint.iacr.org/2017/1066).
 
-What PedKEM adds is the account-model part: incoming credits are summed by the chain, so a credit that does not open must be kept out of the balance without a proof about the ciphertext. The pending log, sealing and chunked exclusion do that, and this repository measures what it costs on Solana.
+[Exonum](https://bitfury.com/content/downloads/building-a-private-currency-service-using-exonum-002.pdf) already required receiver acceptance and provided timed returns. PedKEM studies a fixed-size account representation with history-backed batches, explicit exclusion, and a separate log for returns to a full source. It has no automatic timeout.
 
 ## Security
 

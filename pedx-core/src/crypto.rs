@@ -33,6 +33,15 @@ pub struct RootKeys {
 }
 
 impl RootKeys {
+    /// Sample a new wallet secret. Persist it securely before using the wallet.
+    pub fn sample_ikm() -> Result<Zeroizing<[u8; 64]>, getrandom::Error> {
+        let mut ikm = Zeroizing::new([0; 64]);
+        getrandom::fill(&mut *ikm)?;
+        Ok(ikm)
+    }
+
+    /// Restore keys from a uniformly sampled, independent wallet secret.
+    /// The type checks the length only. The caller is responsible for its origin.
     pub fn derive(ikm: &[u8; 64]) -> Self {
         let (prk, kdf) = Kdf::extract(Some(b"pedx1/root"), ikm);
         Self {
@@ -57,6 +66,8 @@ impl RootKeys {
         ReceiverKey(DecapsulationKey::from(self.receiver_seed(version)))
     }
 
+    /// Prepare one transfer attempt. Use the returned credit with `prove_transfer`.
+    /// An identity ends this attempt. A retry requires a fresh call.
     pub fn encrypt_credit(&self, payment: &Payment<'_>) -> Result<PreparedCredit, CreditError> {
         self.encrypt_with_entropy(payment, |entropy| {
             getrandom::fill(entropy).map_err(CreditError::Entropy)
@@ -66,37 +77,45 @@ impl RootKeys {
     fn encrypt_with_entropy(
         &self,
         payment: &Payment<'_>,
-        mut entropy: impl FnMut(&mut [u8; 80]) -> Result<(), CreditError>,
+        entropy: impl FnOnce(&mut [u8; 144]) -> Result<(), CreditError>,
     ) -> Result<PreparedCredit, CreditError> {
         if !bool::from(sha256(&[payment.receiver_key]).ct_eq(&payment.ek_hash)) {
             return Err(CreditError::InvalidReceiverKey);
         }
         let ek = EncapsulationKey::try_from(payment.receiver_key.as_slice())
             .map_err(|_| CreditError::InvalidReceiverKey)?;
-        let mut random = Zeroizing::new([0; 80]);
-        let mut rejected_nonce = None;
-        loop {
-            entropy(&mut random)?;
-            let (rho, nonce) = random
-                .split_first_chunk::<64>()
-                .expect("fixed entropy layout");
-            let nonce: [u8; 16] = nonce.try_into().expect("fixed nonce size");
-            if rejected_nonce == Some(nonce) {
-                return Err(CreditError::RepeatedNonce);
-            }
-            let opening = self.hedge(payment, rho, &nonce);
-            let commitment = opening.commitment();
-            let remaining = payment.available - commitment;
-            if !range_context_is_representable(&[remaining, commitment]) {
-                rejected_nonce = Some(nonce);
-                continue;
-            }
-            let envelope = self.seal(payment.channel, &ek, &opening, nonce, commitment.to_bytes());
-            return Ok(PreparedCredit { opening, envelope });
+        let mut random = Zeroizing::new([0; 144]);
+        entropy(&mut random)?;
+        let (rho, rest) = random.split_first_chunk::<64>().expect("fixed rho width");
+        let (nonce, tail) = rest.split_first_chunk::<16>().expect("fixed nonce width");
+        let rho_pr = Zeroizing::new(tail.try_into().expect("fixed prover entropy width"));
+        let opening = self.hedge(payment, rho, nonce, &rho_pr);
+        let commitment = opening.commitment();
+        let remaining = payment.available - commitment;
+        if !range_context_is_representable(&[remaining, commitment]) {
+            return Err(CreditError::IdentityCommitment);
         }
+        let envelope = self.seal(
+            payment.channel,
+            &ek,
+            &opening,
+            *nonce,
+            commitment.to_bytes(),
+        );
+        Ok(PreparedCredit {
+            opening,
+            envelope,
+            rho_pr,
+        })
     }
 
-    fn blinding_mask(&self, payment: &Payment<'_>, rho: &[u8; 64], nonce: &[u8; 16]) -> [u8; 64] {
+    fn blinding_mask(
+        &self,
+        payment: &Payment<'_>,
+        rho: &[u8; 64],
+        nonce: &[u8; 16],
+        rho_pr: &[u8; 64],
+    ) -> [u8; 64] {
         let channel = payment.channel;
         prf(
             &self.k_r,
@@ -109,12 +128,19 @@ impl RootKeys {
                 &payment.amount.to_le_bytes(),
                 nonce,
                 rho,
+                rho_pr,
             ],
         )
     }
 
-    fn hedge(&self, payment: &Payment<'_>, rho: &[u8; 64], nonce: &[u8; 16]) -> Opening {
-        let hedge = Zeroizing::new(self.blinding_mask(payment, rho, nonce));
+    fn hedge(
+        &self,
+        payment: &Payment<'_>,
+        rho: &[u8; 64],
+        nonce: &[u8; 16],
+        rho_pr: &[u8; 64],
+    ) -> Opening {
+        let hedge = Zeroizing::new(self.blinding_mask(payment, rho, nonce, rho_pr));
         let wide = Zeroizing::new(xor(rho, &hedge));
         Opening {
             amount: payment.amount,
@@ -231,7 +257,11 @@ impl RootKeys {
         seq: u64,
         opening: &Opening,
     ) -> Bytes32 {
-        let salt = self.balance_salt(mint, account, incarnation, seq);
+        let salt = if seq == 0 {
+            [0; 32]
+        } else {
+            self.balance_salt(mint, account, incarnation, seq)
+        };
         sha256(&[
             &ANCHOR,
             mint,
@@ -253,8 +283,38 @@ impl RootKeys {
         commitment: &Bytes32,
         ae: &[u8; 40],
     ) -> Option<Opening> {
+        if seq == 0 {
+            return (*commitment == points::IDENTITY && *ae == [0; 40]).then(|| Opening {
+                amount: 0,
+                blinding: PedersenOpening::default(),
+            });
+        }
         let pad = self.balance_mask(mint, account, incarnation, seq, commitment);
         open_masked(ae, &pad, commitment)
+    }
+
+    /// Verify the complete owner record from one authenticated snapshot.
+    /// This checks internal consistency, not the origin or freshness of the RPC response.
+    pub fn recover_balance(
+        &self,
+        mint: &Bytes32,
+        account: &Bytes32,
+        state: &crate::wire::AccountState,
+    ) -> Option<Opening> {
+        if state.flags != 1u32.to_le_bytes() {
+            return None;
+        }
+        let seq = u64::from_le_bytes(state.anchor_seq);
+        let opening = self.open_balance(
+            mint,
+            account,
+            &state.incarnation,
+            seq,
+            &state.available,
+            &state.ae,
+        )?;
+        let expected = self.balance_anchor(mint, account, &state.incarnation, seq, &opening);
+        bool::from(expected.ct_eq(&state.anchor)).then_some(opening)
     }
 }
 
@@ -304,6 +364,7 @@ pub struct CreditEnvelope {
 pub struct PreparedCredit {
     pub opening: Opening,
     pub envelope: CreditEnvelope,
+    pub(crate) rho_pr: Zeroizing<[u8; 64]>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -329,7 +390,7 @@ impl Opening {
 pub enum CreditError {
     Entropy(getrandom::Error),
     InvalidReceiverKey,
-    RepeatedNonce,
+    IdentityCommitment,
 }
 
 pub fn range_context_is_representable(commitments: &[PedersenCommitment]) -> bool {

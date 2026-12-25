@@ -1,8 +1,8 @@
 """Independent re-derivation of pedx-core/vectors/pedx-protocol.txt from the protocol formulas.
 
-Written from SPEC.md without the Rust code: HKDF, SHA-256, Ristretto255 (RFC 9496) and the
-derandomized ML-KEM-768 encapsulation (FIPS 203, Algorithms 14 and 17) in pure Python; X25519
-and ML-KEM-768 decapsulation from the `cryptography` package (tested with 50.0.1).
+This implements HKDF, SHA-256, Ristretto255 (RFC 9496) and derandomized ML-KEM-768
+encapsulation (FIPS 203, Algorithms 14 and 17) in Python. X25519 and ML-KEM-768
+decapsulation use the `cryptography` package (tested with 50.0.1).
 Also checks the vendored X-Wing draft-11 known-answer tests.
 
 Usage: python3 -I scripts/verify-spec.py <repo-root>           compare with the vector file
@@ -18,7 +18,7 @@ write = sys.argv[2:] == ["--write"]
 assert write or not sys.argv[2:], "usage: verify-spec.py <repo-root> [--write]"
 vector_path = root / "pedx-core/vectors/pedx-protocol.txt"
 vec = {}
-if vector_path.exists():
+if not write:
     for line in vector_path.read_text().splitlines():
         k, v = line.split(" ")
         vec[k] = bytes.fromhex(v)
@@ -215,6 +215,8 @@ def check(name, got):
 
 # official X-Wing KATs vendored in the repo: key generation, EncapsulateDerand, Decapsulate
 kat = [l.split(" ") for l in (root / "pedx-core/vectors/x-wing-draft-11.txt").read_text().splitlines() if l]
+if len(kat) != 15:
+    raise ValueError("expected three X-Wing known-answer vectors")
 for i in range(0, len(kat), 5):
     seed, eseed, ek, ct, ss = (bytes.fromhex(kat[i + j][1]) for j in range(5))
     _, _, pk_m, pk_x = xwing_keys(seed)
@@ -223,6 +225,7 @@ for i in range(0, len(kat), 5):
 ikm = bytes(range(64))
 mint, src, dst, version = b"\x11" * 32, b"\x22" * 32, b"\x33" * 32, 7
 rho, nonce, x, out_counter = b"\x44" * 64, b"\x55" * 16, 67, 5
+transfer_entropy = b"\x66" * 64
 inc = (0x1020304050607080).to_bytes(8, "little")
 
 prk = hkdf_extract(b"pedx1/root", ikm); check("prk", prk)
@@ -235,7 +238,10 @@ seed_X = PRF(prk, "pedx1/xwing", u32(version), 32); check("seed_X", seed_X)
 _, _, pk_m, pk_x = xwing_keys(seed_X); ek = pk_m + pk_x; check("ek", ek)
 ek_hash = sha256(ek); check("ek_hash", ek_hash)
 
-r_int = int.from_bytes(xor(rho, PRF(k_r, "pedx1/r", mint + src + u64(out_counter) + dst + u64(x) + nonce + rho, 64)), "little") % L
+credit_input = mint + src + u64(out_counter) + dst + u64(x) + nonce + rho + transfer_entropy
+assert len(credit_input) == 256
+r_mask = PRF(k_r, "pedx1/r", credit_input, 64); check("r_mask", r_mask)
+r_int = int.from_bytes(xor(rho, r_mask), "little") % L
 r = r_int.to_bytes(32, "little"); check("r", r)
 C = commit(x, r_int); check("C", C)
 eseed = PRF(k_es, "pedx1/eseed", nonce + mint + src + dst + u64(x) + r + ek_hash + u32(version), 64); check("eseed", eseed)
@@ -261,6 +267,9 @@ a3 = sha256(tag("pedx1/pend"), a2, C, m_ret); check("append_3", a3)
 Cp = rdecode(C); check("pending_agg", rencode(padd(padd(pmul(13, G), Cp), Cp)))
 pg = sha256(tag("pedx1/park-genesis"), dst, inc, u64(0)); check("park_genesis", pg)
 check("park_append", sha256(tag("pedx1/park"), pg, C, m_ret))
+og = sha256(tag("pedx1/overflow-genesis"), src, inc, u64(0)); check("overflow_genesis", og)
+check("overflow_append", sha256(tag("pedx1/overflow"), og, C, m_ret))
+check("A0", sha256(tag("pedx1/anchor"), mint, dst, inc, u64(0), u64(0), bytes(32), bytes(32)))
 ctx = mint + dst + inc + u64(9)
 pad = PRF(k_ae, "pedx1/ae", ctx + C, 40); check("owner_pad", pad)
 check("ae", xor(u64(x) + r, pad))
@@ -275,13 +284,13 @@ for i in (0, 1, 131):
     wide = PRF(k_pr, "pedx1/prover-scalar", prover_statement + rho_pr + u32(i), 64)
     check(f"s_{i}", (int.from_bytes(wide, "little") % L).to_bytes(32, "little"))
 
-# Preserve the proof hash checked by the Rust vector test.
-proof_hash_name = "proof_u64_sha256"
-if proof_hash_name in vec:
-    assert len(vec[proof_hash_name]) == 32, "invalid proof hash length"
-    derived.append((proof_hash_name, vec[proof_hash_name]))
-elif not write:
-    raise ValueError("missing proof hash")
+# Transfer proof for the remainder followed by the credit, using the same draw.
+rem_x, rem_r = 101 - x, (1001 - r_int) % L
+tx_context = commit(rem_x, rem_r) + C + bytes(6 * 32) + bytes([64, 64]) + bytes(6)
+tx_statement = tx_context + u64(rem_x) + rem_r.to_bytes(32, "little") + u64(x) + r
+for i in (0, 1, 259):
+    wide = PRF(k_pr, "pedx1/prover-scalar", tx_statement + transfer_entropy + u32(i), 64)
+    check(f"transfer_s_{i}", (int.from_bytes(wide, "little") % L).to_bytes(32, "little"))
 
 text = "".join(f"{name} {value.hex()}\n" for name, value in derived)
 bad = [n for n, ok in results if not ok]

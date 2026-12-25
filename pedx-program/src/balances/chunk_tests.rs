@@ -394,6 +394,13 @@ fn accepted_value_requires_the_current_owner_sequence() {
         &owner_write(3, 1),
         pt(4),
     );
+    let mut wrong_incarnation = data.clone();
+    *wrong_incarnation.last_mut().unwrap() ^= 1;
+    assert_eq!(
+        run_chunk(&mut account, &mut [], &wrong_incarnation),
+        Err(reject(PedxError::OwnerIncarnation))
+    );
+    assert_eq!(bytes_of(&account), bytes_of(&before));
     run_chunk(&mut account, &mut [], &data).unwrap();
     assert_eq!(account.state.anchor_seq, 4u64.to_le_bytes());
 }
@@ -519,6 +526,108 @@ fn returns_find_their_sources_in_any_order() {
 }
 
 #[test]
+fn full_source_queues_all_excess_returns_in_authenticated_order() {
+    let mut account = destination();
+    let records = [2, 3, 4].map(|amount| transfer_rec(amount, &SRC_A, A_INC));
+    let prefixes = seal_bucket(&mut account, &DST, &records);
+    let mut original = mock(&SRC_A, A_INC);
+    original.state.max_pending = 1u64.to_le_bytes();
+    let mut sources = [Source::with_state(&SRC_A, &original)];
+    run_chunk(
+        &mut account,
+        &mut sources,
+        &chunk_data(
+            &prefixes[0],
+            &records.map(Pick::Exclude),
+            &owner_write(0, 1),
+        ),
+    )
+    .unwrap();
+    assert_closed(&account);
+    assert_eq!(account.state.parked.count, [0; 8]);
+    let mut source = sources[0].state().state;
+    assert_eq!(source.pending.log.aggregate, pt(2));
+    assert_eq!(source.pending.log.count, 1u64.to_le_bytes());
+    assert_eq!(source.pending.return_count, 1u64.to_le_bytes());
+    let mut overflow = original.state.return_overflow;
+    let [bottom, top] = [records[1], records[2]].map(|record| {
+        let item = wire::RequeueReturn {
+            expected_incarnation: A_INC,
+            commitment: record.commitment,
+            meta: record.return_meta(&DST, DST_INC),
+            prefix: overflow.digest,
+        };
+        overflow
+            .append(Domain::Overflow, item.commitment, item.meta)
+            .unwrap();
+        item
+    });
+    assert_eq!(bytes_of(&source.return_overflow), bytes_of(&overflow));
+    assert_eq!(overflow.aggregate, pt(7));
+    let pop = |state: &mut AccountState, item: &wire::RequeueReturn| {
+        sealed::requeue_return(state, SRC_A.as_array(), item)
+    };
+    let mut wrong = top;
+    wrong.expected_incarnation[0] ^= 1;
+    for (item, error) in [
+        (top, PedxError::PendingFull),
+        (bottom, PedxError::OverflowDigest),
+        (wrong, PedxError::OwnerIncarnation),
+    ] {
+        let before = source;
+        assert_eq!(pop(&mut source, &item), Err(reject(error)));
+        assert_eq!(bytes_of(&before), bytes_of(&source));
+    }
+    sealed::seal(&mut source, SRC_A.as_array()).unwrap();
+    pop(&mut source, &top).unwrap();
+    assert_eq!(source.sealed.log.aggregate, pt(2));
+    assert_eq!(source.pending.log.aggregate, pt(4));
+    assert_eq!(source.pending.return_count, 1u64.to_le_bytes());
+    assert_eq!(source.return_overflow.aggregate, pt(3));
+    assert_eq!(source.return_overflow.count, 1u64.to_le_bytes());
+    assert_eq!(source.return_overflow.digest, top.prefix);
+    assert_eq!(
+        pop(&mut source, &top),
+        Err(reject(PedxError::OverflowDigest))
+    );
+    let apply = wire::Apply {
+        expected_incarnation: A_INC,
+        count: source.pending.log.count,
+        digest: source.pending.log.digest,
+        exp_available: pt(4),
+        owner: owner_write(0, 7),
+    };
+    apply_pending(&mut source, SRC_A.as_array(), &apply).unwrap();
+    let mut corrupt = source;
+    corrupt.return_overflow.aggregate = pt(5);
+    assert_eq!(
+        pop(&mut corrupt, &bottom),
+        Err(reject(PedxError::OverflowAggregate))
+    );
+    let mut corrupt = source;
+    let mut forged = bottom;
+    forged.prefix[0] ^= 1;
+    corrupt.return_overflow.digest =
+        Domain::Overflow.fold(&forged.prefix, &forged.commitment, &forged.meta);
+    assert_eq!(
+        pop(&mut corrupt, &forged),
+        Err(reject(PedxError::OverflowGenesis))
+    );
+    pop(&mut source, &bottom).unwrap();
+    assert_eq!(source.available, pt(4));
+    assert_eq!(source.pending.log.aggregate, pt(3));
+    assert_eq!(source.sealed.log.aggregate, pt(2));
+    assert_eq!(
+        bytes_of(&source.return_overflow),
+        bytes_of(&original.state.return_overflow)
+    );
+    assert_eq!(
+        pop(&mut source, &bottom),
+        Err(reject(PedxError::OverflowEmpty))
+    );
+}
+
+#[test]
 fn missing_or_read_only_source_is_rejected() {
     let records = [transfer_rec(4, &SRC_A, A_INC)];
     let mut account = destination();
@@ -607,7 +716,7 @@ fn own_transfer_returns_to_own_pending() {
         ),
     )
     .unwrap();
-    // Seal opened bucket 1; the own return lands there, outside the quota.
+    // Seal opened bucket 1. The own return occupies one of its slots.
     let mut expected = HashLog::empty(Domain::Pending, DST.as_array(), &DST_INC, 1);
     expected
         .append(

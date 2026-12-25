@@ -12,7 +12,7 @@ suite=${1:?expected wire, program, owner or setup}
 if [[ $suite == setup ]]; then
     mutants_version=$(version cargo-mutants-version)
     if ! "${cargo[@]}" mutants --version 2>/dev/null | grep -Fxq "cargo-mutants $mutants_version"; then
-        "${cargo[@]}" install cargo-mutants --version "$mutants_version" --locked --force
+        "${cargo[@]}" install cargo-mutants --version "$mutants_version" --locked
     fi
     exit 0
 fi
