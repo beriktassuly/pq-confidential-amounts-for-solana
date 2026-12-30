@@ -1,0 +1,45 @@
+name: Paired prover timings (v0.3.2)
+
+on:
+  push:
+    branches: [measure/prover-v0.3.2]
+    paths-ignore:
+      - 'data/bench/**'
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify benchmark inputs against the release
+        shell: bash
+        run: |
+          set -euo pipefail
+          release=930db44291076fa101bb5c58f0f22965ada67e2d
+          test "$(git rev-parse 'v0.3.2^{}')" = "$release"
+          git diff --exit-code "$release" HEAD -- . ':!.github/workflows/prover-bench.yml' ':!data/bench/'
+      - run: bash scripts/check.sh setup
+      - name: Run the release benchmark three times on one runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p data/bench
+          for run in 1 2 3; do
+            echo "Run $run"
+            bash scripts/check.sh bench | tee -a data/bench/v0.3.2-actions.txt
+          done
+          for kind in U64 U128; do
+            test "$(grep -c "^$kind: .* (200 runs each), median paired PedKEM/SDK " data/bench/v0.3.2-actions.txt)" = 3
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: prover-bench-v0.3.2
+          path: data/bench/v0.3.2-actions.txt
+          if-no-files-found: error
