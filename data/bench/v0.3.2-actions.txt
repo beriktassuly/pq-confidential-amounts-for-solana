@@ -1,0 +1,12 @@
+X-Wing encaps+decaps: n=10000 p50=0.297413 ms p99=0.345053 ms mean=0.300432 ms max=1.157302 ms
+CPU model: AMD EPYC 9V45 96-Core Processor
+U64: PedKEM 8248.788 us, SDK 8138.194 us (200 runs each), median paired PedKEM/SDK 1.0136x (+1.36%)
+U128: PedKEM 15993.106 us, SDK 15891.524 us (200 runs each), median paired PedKEM/SDK 1.0062x (+0.62%)
+X-Wing encaps+decaps: n=10000 p50=0.294293 ms p99=0.307144 ms mean=0.294189 ms max=0.478009 ms
+CPU model: AMD EPYC 9V45 96-Core Processor
+U64: PedKEM 8194.950 us, SDK 8137.953 us (200 runs each), median paired PedKEM/SDK 1.0083x (+0.83%)
+U128: PedKEM 16508.952 us, SDK 16280.166 us (200 runs each), median paired PedKEM/SDK 1.0143x (+1.43%)
+X-Wing encaps+decaps: n=10000 p50=0.293272 ms p99=0.376366 ms mean=0.296825 ms max=1.251815 ms
+CPU model: AMD EPYC 9V45 96-Core Processor
+U64: PedKEM 8202.508 us, SDK 8117.300 us (200 runs each), median paired PedKEM/SDK 1.0103x (+1.03%)
+U128: PedKEM 16188.235 us, SDK 15921.906 us (200 runs each), median paired PedKEM/SDK 1.0170x (+1.70%)
