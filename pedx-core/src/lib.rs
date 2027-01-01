@@ -2,12 +2,17 @@
 #![cfg_attr(not(feature = "client"), no_std)]
 
 #[cfg(feature = "client")]
+pub mod audit;
+pub mod claim;
+#[cfg(feature = "client")]
 pub mod crypto;
 pub mod error;
 pub mod journal;
 pub mod points;
+pub mod policy;
 #[cfg(feature = "client")]
 pub mod prover;
+pub mod retained;
 pub mod wire;
 
 pub type Bytes32 = [u8; 32];

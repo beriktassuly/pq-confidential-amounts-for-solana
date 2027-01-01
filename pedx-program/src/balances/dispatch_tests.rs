@@ -269,10 +269,20 @@ fn modes_move_forward_under_the_authority() {
     );
 }
 
+fn fixed_deposit(account: &mut MockAccount, amount: u64) -> ProgramResult {
+    deposit(
+        account,
+        DST.as_array(),
+        amount,
+        #[cfg(feature = "retained")]
+        None,
+    )
+}
+
 #[test]
 fn deposit_moves_public_funds_into_the_pending_log() {
     let mut account = funded();
-    deposit(&mut account, DST.as_array(), 4).unwrap();
+    fixed_deposit(&mut account, 4).unwrap();
     assert_eq!(account.public_balance, 6u64.to_le_bytes());
     let mut expected = HashLog::empty(Domain::Pending, DST.as_array(), &DST_INC, 0);
     let record = deposit_rec(4);
@@ -283,11 +293,11 @@ fn deposit_moves_public_funds_into_the_pending_log() {
 
     let before = account;
     assert_eq!(
-        deposit(&mut account, DST.as_array(), 7),
+        fixed_deposit(&mut account, 7),
         Err(reject(PedxError::PublicFunds))
     );
     assert_eq!(bytes_of(&account), bytes_of(&before));
-    deposit(&mut account, DST.as_array(), 6).unwrap();
+    fixed_deposit(&mut account, 6).unwrap();
     assert_eq!(account.public_balance, [0; 8]);
 }
 
@@ -296,7 +306,7 @@ fn zero_deposit_is_refused() {
     let mut account = funded();
     let before = account;
     assert_eq!(
-        deposit(&mut account, DST.as_array(), 0),
+        fixed_deposit(&mut account, 0),
         Err(reject(PedxError::ZeroDeposit))
     );
     assert_eq!(bytes_of(&account), bytes_of(&before));

@@ -61,9 +61,13 @@ pub struct Fixture {
 
 impl Fixture {
     pub fn new() -> Self {
-        let mut svm = LiteSVM::new();
         let program =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/deploy/pedx_program.so");
+        Self::from_program(&program)
+    }
+
+    pub fn from_program(program: &Path) -> Self {
+        let mut svm = LiteSVM::new();
         svm.add_program_from_file(PEDX, program).unwrap();
         let authority = Keypair::new_from_array([6; 32]);
         svm.airdrop(&authority.pubkey(), 10_000_000).unwrap();
@@ -126,7 +130,10 @@ impl Fixture {
     }
 
     pub fn state(&self, wallet: &Wallet) -> MockAccount {
-        *bytemuck::from_bytes(&self.svm.get_account(&wallet.address).unwrap().data)
+        *bytemuck::from_bytes(
+            &self.svm.get_account(&wallet.address).unwrap().data
+                [..std::mem::size_of::<MockAccount>()],
+        )
     }
 
     pub fn seed_pending(&mut self, wallet: &Wallet, entries: &[ExcludedEntry]) -> Bytes32 {
@@ -274,14 +281,18 @@ impl Fixture {
         let dst_key = dst.keys.receiver_key(channel.version);
         let credit = src
             .keys
-            .encrypt_credit(&Payment {
-                channel: &channel,
-                receiver_key: &dst_key.public_key(),
-                ek_hash: self.state(dst).state.ek_hash,
-                available: &available_commitment,
-                amount,
-                out_counter: u64::from_le_bytes(state.out_counter),
-            })
+            .encrypt_registered_credit(
+                &Payment {
+                    channel: &channel,
+                    receiver_key: &dst_key.public_key(),
+                    ek_hash: self.state(dst).state.ek_hash,
+                    available: &available_commitment,
+                    amount,
+                    out_counter: u64::from_le_bytes(state.out_counter),
+                },
+                dst.address.as_array(),
+                &self.state(dst),
+            )
             .unwrap();
         let remaining = Opening {
             amount: available.amount.checked_sub(amount).unwrap(),

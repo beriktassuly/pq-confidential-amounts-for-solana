@@ -66,8 +66,40 @@ impl RootKeys {
         ReceiverKey(DecapsulationKey::from(self.receiver_seed(version)))
     }
 
-    /// Prepare one transfer attempt. Use the returned credit with `prove_transfer`.
-    /// An identity ends this attempt. A retry requires a fresh call.
+    /// Check a proposed payment against a separate authenticated receiver snapshot.
+    ///
+    /// The caller authenticates the account address, owning program and snapshot
+    /// freshness before the call. This method compares the registration and
+    /// validates the supplied key before drawing entropy or encapsulating.
+    pub fn encrypt_registered_credit(
+        &self,
+        payment: &Payment<'_>,
+        address: &Bytes32,
+        receiver: &crate::wire::MockAccount,
+    ) -> Result<PreparedCredit, CreditError> {
+        self.registered_with_entropy(payment, address, receiver, |entropy| {
+            getrandom::fill(entropy).map_err(CreditError::Entropy)
+        })
+    }
+
+    fn registered_with_entropy(
+        &self,
+        payment: &Payment<'_>,
+        address: &Bytes32,
+        receiver: &crate::wire::MockAccount,
+        entropy: impl FnOnce(&mut [u8; 144]) -> Result<(), CreditError>,
+    ) -> Result<PreparedCredit, CreditError> {
+        payment.check_registration(address, receiver)?;
+        self.encrypt_with_entropy(payment, entropy)
+    }
+
+    /// Prepare one attempt for an already checked registration.
+    ///
+    /// The caller must have authenticated the destination, mint, key hash
+    /// and version together. This lower-level API has only one version.
+    /// Prefer [Self::encrypt_registered_credit] when checking a payment.
+    /// Use the returned credit with [Self::prove_transfer]. An identity
+    /// ends this attempt. A retry requires a fresh call.
     pub fn encrypt_credit(&self, payment: &Payment<'_>) -> Result<PreparedCredit, CreditError> {
         self.encrypt_with_entropy(payment, |entropy| {
             getrandom::fill(entropy).map_err(CreditError::Entropy)
@@ -78,6 +110,22 @@ impl RootKeys {
         &self,
         payment: &Payment<'_>,
         entropy: impl FnOnce(&mut [u8; 144]) -> Result<(), CreditError>,
+    ) -> Result<PreparedCredit, CreditError> {
+        self.prepare_credit(payment, entropy, |ek, opening, nonce, commitment| {
+            Ok(self.seal(payment.channel, ek, opening, nonce, commitment))
+        })
+    }
+
+    fn prepare_credit(
+        &self,
+        payment: &Payment<'_>,
+        entropy: impl FnOnce(&mut [u8; 144]) -> Result<(), CreditError>,
+        seal: impl FnOnce(
+            &EncapsulationKey,
+            &Opening,
+            [u8; 16],
+            Bytes32,
+        ) -> Result<CreditEnvelope, CreditError>,
     ) -> Result<PreparedCredit, CreditError> {
         if !bool::from(sha256(&[payment.receiver_key]).ct_eq(&payment.ek_hash)) {
             return Err(CreditError::InvalidReceiverKey);
@@ -95,13 +143,7 @@ impl RootKeys {
         if !range_context_is_representable(&[remaining, commitment]) {
             return Err(CreditError::IdentityCommitment);
         }
-        let envelope = self.seal(
-            payment.channel,
-            &ek,
-            &opening,
-            *nonce,
-            commitment.to_bytes(),
-        );
+        let envelope = seal(&ek, &opening, *nonce, commitment.to_bytes())?;
         Ok(PreparedCredit {
             opening,
             envelope,
@@ -182,10 +224,23 @@ impl RootKeys {
         let ek_hash = sha256(&[&ek.to_bytes().0]);
         let eseed = Zeroizing::new(self.encapsulation_seed(channel, &ek_hash, &nonce, opening));
         let (ct, ss) = ek.encapsulate_deterministic(&(*eseed).into());
+        Self::finish_credit(channel, &ek_hash, opening, nonce, commitment, ct, ss)
+    }
+
+    fn finish_credit(
+        channel: &Channel,
+        ek_hash: &Bytes32,
+        opening: &Opening,
+        nonce: [u8; 16],
+        commitment: Bytes32,
+        ct: Ciphertext,
+        ss: x_wing::SharedKey,
+    ) -> CreditEnvelope {
+        let ss = Zeroizing::new(ss.0);
         let key = Zeroizing::new(channel_key(
-            &ss.0,
+            &ss,
             channel,
-            &ek_hash,
+            ek_hash,
             &ct.0,
             &commitment,
             &nonce,
@@ -235,7 +290,7 @@ impl RootKeys {
         )
     }
 
-    fn balance_salt(
+    pub(crate) fn balance_salt(
         &self,
         mint: &Bytes32,
         account: &Bytes32,
@@ -329,6 +384,10 @@ impl ReceiverKey {
         sha256(&[&self.public_key()])
     }
 
+    pub(crate) fn decapsulate_for_audit(&self, ct: &[u8; 1120]) -> Zeroizing<Bytes32> {
+        Zeroizing::new(self.0.decapsulate(&Ciphertext::from(*ct)).0)
+    }
+
     pub fn open_credit(&self, channel: &Channel, envelope: &CreditEnvelope) -> Option<Opening> {
         let ss = self.0.decapsulate(&Ciphertext::from(envelope.ct));
         open_credit_with_secret(&ss.0, &self.fingerprint(), channel, envelope)
@@ -350,6 +409,24 @@ pub struct Payment<'a> {
     pub available: &'a PedersenCommitment,
     pub amount: u64,
     pub out_counter: u64,
+}
+
+impl Payment<'_> {
+    fn check_registration(
+        &self,
+        address: &Bytes32,
+        receiver: &crate::wire::MockAccount,
+    ) -> Result<(), CreditError> {
+        if self.channel.dst != *address
+            || self.channel.mint != receiver.mint
+            || receiver.state.flags != 1u32.to_le_bytes()
+            || self.channel.version.to_le_bytes() != receiver.state.ek_version
+            || !bool::from(self.ek_hash.ct_eq(&receiver.state.ek_hash))
+        {
+            return Err(CreditError::RegistrationMismatch);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone)]
@@ -389,7 +466,11 @@ impl Opening {
 #[derive(Debug)]
 pub enum CreditError {
     Entropy(getrandom::Error),
+    /// The separate OS draw for randomized X-Wing failed.
+    EncapsulationEntropy(getrandom::Error),
     InvalidReceiverKey,
+    /// Local preflight failed against the supplied receiver snapshot.
+    RegistrationMismatch,
     IdentityCommitment,
 }
 
@@ -421,7 +502,7 @@ fn open_credit_with_secret(
     bool::from(expected.ct_eq(&envelope.anchor)).then_some(opening)
 }
 
-fn open_masked(enc: &[u8; 40], pad: &[u8; 40], commitment: &Bytes32) -> Option<Opening> {
+pub(crate) fn open_masked(enc: &[u8; 40], pad: &[u8; 40], commitment: &Bytes32) -> Option<Opening> {
     let decoded = Zeroizing::new(xor(enc, pad));
     let (amount, scalar) = decoded.split_first_chunk::<8>()?;
     let opening = Opening {
@@ -484,6 +565,8 @@ fn expand<const N: usize>(kdf: &Kdf, info: &[&[u8]]) -> [u8; N] {
 fn xor<const N: usize>(left: &[u8; N], right: &[u8; N]) -> [u8; N] {
     std::array::from_fn(|i| left[i] ^ right[i])
 }
+
+pub(crate) mod randomized;
 
 #[cfg(test)]
 mod negative;

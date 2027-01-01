@@ -27,4 +27,8 @@ The first three files are values copied from the sources above, reformatted as `
 
 The protocol vector includes the blinding mask `r_mask`, the prover key `k_pr` and the first, second and last scalars of each proof. For U64 these are `s_0`, `s_1`, `s_131`. For the U128 transfer the two entries are the remainder (34, 1001−r mod ℓ) and the credit (67, r), with 64 bits each. The scalars are `transfer_s_0`, `transfer_s_1`, `transfer_s_259`. Transfer uses the same `rho_pr` in the credit and proof.
 
-The receiver's key pair is derived from the same `IKM`.
+The receiver's key pair is derived from the same `IKM`. The Rust vector test passes a separate initialized snapshot to the checked credit path, using this mint, destination, version 7 and public-key digest. The original 43 fields remain byte-for-byte unchanged. The Python verifier independently derives the key, digest, version-bound seed and channel input. The Rust tests for mismatched registration and malformed key bytes exercise refusal before entropy. The vectors alone do not authenticate account data.
+
+The Transfer record binds the historical source incarnation encoded in the instruction. This vector happens to use the same eight bytes for both accounts. For an offline decoder regression with different source and destination incarnations, see the Rust test `historical_source_incarnation_selects_transfer_metadata`.
+
+The optional [randomized client experiment](../../RANDOMIZED.md) exercises the three recorded X-Wing encapsulations through `Encapsulate::encapsulate_with_rng` with the exact 64 test bytes for each case. A separate direct ML-KEM-768 test does the same with the 32 test bytes of each ACVP encapsulation case. The vector reader is internal to the tests. Neither operation changes these vector files or exposes a caller-supplied randomness option in the public client.

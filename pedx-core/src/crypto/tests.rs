@@ -262,3 +262,233 @@ fn rejects_receiver_key_with_a_different_fingerprint() {
         Err(CreditError::InvalidReceiverKey)
     ));
 }
+
+fn registration(channel: &Channel, hash: Bytes32) -> crate::wire::MockAccount {
+    use bytemuck::Zeroable;
+    let mut account = crate::wire::MockAccount::zeroed();
+    account.mint = channel.mint;
+    account.state.flags = 1u32.to_le_bytes();
+    account.state.ek_version = channel.version.to_le_bytes();
+    account.state.ek_hash = hash;
+    account
+}
+
+#[test]
+fn randomized_preflight_and_failures_never_fall_back() {
+    let sender = RootKeys::derive(&[11; 64]);
+    let channel = test_channel();
+    let receiver = RootKeys::derive(&[12; 64]).receiver_key(channel.version);
+    let snapshot = registration(&channel, receiver.fingerprint());
+    let mut payment = Payment {
+        channel: &channel,
+        receiver_key: &receiver.public_key(),
+        ek_hash: receiver.fingerprint(),
+        available: &test_opening(21, 9).commitment(),
+        amount: 5,
+        out_counter: 3,
+    };
+    let no_draw = |_: &mut [u8]| panic!("unexpected draw");
+    assert!(matches!(
+        sender.randomized_with_entropy(&payment, &[0; 32], &snapshot, no_draw, no_draw),
+        Err(CreditError::RegistrationMismatch)
+    ));
+    let malformed = Payment {
+        receiver_key: &[0xff; RECEIVER_KEY_BYTES],
+        ek_hash: sha256(&[&[0xff; RECEIVER_KEY_BYTES]]),
+        ..payment
+    };
+    assert!(matches!(
+        sender.randomized_with_entropy(
+            &malformed,
+            &channel.dst,
+            &registration(&channel, malformed.ek_hash),
+            no_draw,
+            no_draw,
+        ),
+        Err(CreditError::InvalidReceiverKey)
+    ));
+    let mut calls = Vec::new();
+    let fail = |bytes: &mut [u8]| {
+        bytes[0] = 1;
+        Err(getrandom::Error::UNSUPPORTED)
+    };
+    assert!(matches!(
+        sender.randomized_with_entropy(&payment, &channel.dst, &snapshot, fail, no_draw),
+        Err(CreditError::Entropy(_))
+    ));
+    let draw = |bytes: &mut [u8]| {
+        assert_eq!(bytes.len(), 144);
+        bytes.fill(17);
+        Ok(())
+    };
+    assert!(matches!(
+        sender.randomized_with_entropy(&payment, &channel.dst, &snapshot, draw, |bytes| {
+            calls.push(bytes.len());
+            fail(bytes)
+        }),
+        Err(CreditError::EncapsulationEntropy(_))
+    ));
+    assert_eq!(calls, [64]);
+    let credit = sender.hedge(&payment, &[17; 64], &[17; 16], &[17; 64]);
+    let available = credit.commitment();
+    payment.available = &available;
+    assert!(matches!(
+        sender.randomized_with_entropy(&payment, &channel.dst, &snapshot, draw, no_draw),
+        Err(CreditError::IdentityCommitment)
+    ));
+}
+
+#[test]
+fn randomized_uses_separate_coins_and_the_same_credit_format() {
+    let sender = RootKeys::derive(&[11; 64]);
+    let channel = test_channel();
+    let receiver = RootKeys::derive(&[12; 64]).receiver_key(channel.version);
+    let snapshot = registration(&channel, receiver.fingerprint());
+    let payment = Payment {
+        channel: &channel,
+        receiver_key: &receiver.public_key(),
+        ek_hash: receiver.fingerprint(),
+        available: &test_opening(21, 9).commitment(),
+        amount: 5,
+        out_counter: 3,
+    };
+    let draw = |bytes: &mut [u8]| {
+        assert_eq!(bytes.len(), 144);
+        bytes.fill(17);
+        Ok(())
+    };
+    let attempt = |coins: &[u8; 64]| {
+        sender
+            .randomized_with_entropy(&payment, &channel.dst, &snapshot, draw, |bytes| {
+                bytes.copy_from_slice(coins);
+                Ok(())
+            })
+            .unwrap()
+    };
+    let a = attempt(&[1; 64]);
+    let mut coins = [1; 64];
+    coins[0] ^= 1;
+    let b = attempt(&coins);
+    coins[61] ^= 1;
+    let c = attempt(&coins);
+    let public = sender
+        .encrypt_registered_credit_randomized(&payment, &channel.dst, &snapshot)
+        .unwrap();
+    for credit in [&a, &b, &c, &public] {
+        assert_eq!(credit.envelope.ct.len(), 1120);
+        assert_eq!(
+            receiver.open_credit(&channel, &credit.envelope).as_ref(),
+            Some(&credit.opening)
+        );
+        let mut damaged = credit.envelope.clone();
+        damaged.anchor[0] ^= 1;
+        assert!(receiver.open_credit(&channel, &damaged).is_none());
+    }
+    assert_eq!(a.opening, b.opening);
+    assert_eq!(a.envelope.nonce, b.envelope.nonce);
+    assert_ne!(a.envelope.ct[..1088], b.envelope.ct[..1088]);
+    assert_eq!(a.envelope.ct[1088..], b.envelope.ct[1088..]);
+    assert_eq!(b.envelope.ct[..1088], c.envelope.ct[..1088]);
+    assert_ne!(b.envelope.ct[1088..], c.envelope.ct[1088..]);
+    assert_ne!(a.envelope.enc, b.envelope.enc);
+    assert_ne!(b.envelope.anchor, c.envelope.anchor);
+    // Replay public test coins through the RNG API to check the full wire image.
+    let old = sender
+        .registered_with_entropy(&payment, &channel.dst, &snapshot, |bytes| {
+            bytes.fill(17);
+            Ok(())
+        })
+        .unwrap();
+    let matching = attempt(&sender.encapsulation_seed(
+        &channel,
+        &payment.ek_hash,
+        &old.envelope.nonce,
+        &old.opening,
+    ));
+    assert_eq!(old.opening, matching.opening);
+    assert_eq!(old.envelope.ct, matching.envelope.ct);
+    assert_eq!(old.envelope.enc, matching.envelope.enc);
+    assert_eq!(old.envelope.commitment, matching.envelope.commitment);
+    assert_eq!(old.envelope.nonce, matching.envelope.nonce);
+    assert_eq!(old.envelope.anchor, matching.envelope.anchor);
+}
+
+#[test]
+fn registration_key_and_encoding_checks_precede_entropy() {
+    let sender = RootKeys::derive(&[11; 64]);
+    let channel = test_channel();
+    let receiver = RootKeys::derive(&[12; 64]).receiver_key(channel.version);
+    let snapshot = registration(&channel, receiver.fingerprint());
+    let key = receiver.public_key();
+    let mut payment = Payment {
+        channel: &channel,
+        receiver_key: &key,
+        ek_hash: receiver.fingerprint(),
+        available: &test_opening(21, 9).commitment(),
+        amount: 5,
+        out_counter: 3,
+    };
+    let no_draw = |_: &mut [u8; 144]| panic!("preflight consumed entropy");
+    for i in 0..5 {
+        let mut address = channel.dst;
+        let mut state = snapshot;
+        match i {
+            0 => address[31] ^= 1,
+            1 => state.mint[31] ^= 1,
+            2 => state.state.flags[0] = 0,
+            3 => state.state.ek_version[3] ^= 1,
+            _ => state.state.ek_hash[31] ^= 1,
+        }
+        assert!(matches!(
+            sender.registered_with_entropy(&payment, &address, &state, no_draw),
+            Err(CreditError::RegistrationMismatch)
+        ));
+    }
+    // A substituted but parseable key can match its own supplied digest.
+    let other = sender.receiver_key(channel.version);
+    let other_key = other.public_key();
+    payment.receiver_key = &other_key;
+    payment.ek_hash = other.fingerprint();
+    assert!(matches!(
+        sender.registered_with_entropy(&payment, &channel.dst, &snapshot, no_draw),
+        Err(CreditError::RegistrationMismatch)
+    ));
+    // Now the supplied digest is authentic, but the supplied bytes are wrong.
+    payment.ek_hash = receiver.fingerprint();
+    assert!(matches!(
+        sender.registered_with_entropy(&payment, &channel.dst, &snapshot, no_draw),
+        Err(CreditError::InvalidReceiverKey)
+    ));
+    // Even a digest match cannot skip key parsing.
+    payment.receiver_key = &[0xff; RECEIVER_KEY_BYTES];
+    payment.ek_hash = sha256(&[payment.receiver_key]);
+    let malformed = registration(&channel, payment.ek_hash);
+    assert!(matches!(
+        sender.registered_with_entropy(&payment, &channel.dst, &malformed, no_draw),
+        Err(CreditError::InvalidReceiverKey)
+    ));
+    payment.receiver_key = &key;
+    payment.ek_hash = receiver.fingerprint();
+    let mut calls = 0;
+    assert!(matches!(
+        sender.registered_with_entropy(&payment, &channel.dst, &snapshot, |_| {
+            calls += 1;
+            Err(CreditError::Entropy(getrandom::Error::UNSUPPORTED))
+        }),
+        Err(CreditError::Entropy(_))
+    ));
+    assert_eq!(calls, 1);
+    let mut stale = snapshot;
+    stale.state.ek_version = (channel.version + 1).to_le_bytes();
+    assert!(matches!(
+        sender.encrypt_registered_credit(&payment, &channel.dst, &stale),
+        Err(CreditError::RegistrationMismatch)
+    ));
+    let credit = sender
+        .encrypt_registered_credit(&payment, &channel.dst, &snapshot)
+        .unwrap();
+    assert_eq!(
+        receiver.open_credit(&channel, &credit.envelope),
+        Some(credit.opening)
+    );
+}

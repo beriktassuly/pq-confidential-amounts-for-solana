@@ -52,6 +52,14 @@ fn compare<A, B>(label: &str, mut client: impl FnMut() -> A, mut sdk: impl FnMut
             client_samples[i] = sample(&mut client);
         }
     }
+    for (i, (client, sdk)) in client_samples.iter().zip(&sdk_samples).enumerate() {
+        let first = if i % 2 == 0 { "client" } else { "sdk" };
+        println!(
+            "PAIR\t{label}\t{i}\t{first}\t{}\t{}",
+            client.as_nanos(),
+            sdk.as_nanos()
+        );
+    }
     let pair_ratio = median_pair_ratio(&client_samples, &sdk_samples);
     println!(
         "{label}: PedKEM {:.3} us, SDK {:.3} us ({} runs each), median paired PedKEM/SDK {:.4}x ({:+.2}%)",

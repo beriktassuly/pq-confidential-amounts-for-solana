@@ -23,6 +23,8 @@ fn official_x_wing_draft_11_vectors() {
         let ek = dk.encapsulation_key();
         assert_eq!(ek.to_bytes().0, field::<1216>(vector[2], "ek"));
         let (ct, ss) = ek.encapsulate_deterministic(&eseed.into());
+        let (fresh_ct, fresh_ss) = randomized::from_bytes_for_test(ek, &eseed);
+        assert_eq!((fresh_ct, fresh_ss), (ct, ss));
         assert_eq!(ct.0, field::<1120>(vector[3], "ct"));
         assert_eq!(ss.0, field::<32>(vector[4], "ss"));
         assert_eq!(dk.decapsulate(&ct), ss);
@@ -76,6 +78,8 @@ fn official_ml_kem_768_encapsulation_vectors() {
             DecapsulationKey::from_expanded_bytes(&field::<2400>(vector[2], "dk").into()).unwrap();
         let coins = field::<32>(vector[3], "m");
         let (ct, ss) = ek.encapsulate_deterministic(&coins.into());
+        let (fresh_ct, fresh_ss) = randomized::from_bytes_for_test(&ek, &coins);
+        assert_eq!((fresh_ct, fresh_ss), (ct, ss));
         assert_eq!(ct.0, field::<1088>(vector[4], "c"), "{}", vector[0]);
         assert_eq!(ss.0, field::<32>(vector[5], "k"), "{}", vector[0]);
         assert_eq!(dk.decapsulate(&ct), ss, "{}", vector[0]);
@@ -111,8 +115,13 @@ fn make_pedx_vectors() -> String {
         amount: 67,
         out_counter: 5,
     };
+    let mut receiver = <crate::wire::MockAccount as bytemuck::Zeroable>::zeroed();
+    receiver.mint = channel.mint;
+    receiver.state.flags = 1u32.to_le_bytes();
+    receiver.state.ek_version = 7u32.to_le_bytes();
+    receiver.state.ek_hash = rx.fingerprint();
     let prepared = keys
-        .encrypt_with_entropy(&payment, |bytes| {
+        .registered_with_entropy(&payment, &channel.dst, &receiver, |bytes| {
             bytes[..64].copy_from_slice(&rho);
             bytes[64..80].copy_from_slice(&nonce);
             bytes[80..].copy_from_slice(&transfer_entropy);
@@ -285,4 +294,44 @@ fn make_pedx_vectors() -> String {
         writeln!(&mut result, "{name} {}", hex::encode(value)).unwrap();
     }
     result
+}
+
+#[test]
+fn historical_source_incarnation_selects_transfer_metadata() {
+    use crate::wire::Transfer;
+
+    let data = include_str!("../../vectors/pedx-protocol.txt");
+    let get = |name: &str| {
+        data.lines()
+            .find(|s| s.split_once(' ').unwrap().0 == name)
+            .unwrap()
+    };
+    let src = [0x22; 32];
+    let recorded = 0x0102_0304_0506_0708u64.to_le_bytes();
+    let reopened = 0x090a_0b0c_0d0e_0f10u64.to_le_bytes();
+    let recipient = 0x1020_3040_5060_7080u64.to_le_bytes();
+    // Decode the public TransferPq body. The owner trailer is unused here.
+    let mut body = [0; 1332];
+    body[..32].copy_from_slice(&field::<32>(get("C"), "C"));
+    body[32..36].copy_from_slice(&7u32.to_le_bytes());
+    body[36..44].copy_from_slice(&recorded);
+    body[44..1164].copy_from_slice(&field::<1120>(get("ct"), "ct"));
+    body[1164..1204].copy_from_slice(&field::<40>(get("enc"), "enc"));
+    body[1204..1220].fill(0x55);
+    body[1220..1252].copy_from_slice(&field::<32>(get("credit_anchor"), "credit_anchor"));
+    let t = bytemuck::from_bytes::<Transfer>(&body);
+    assert_eq!(t.src_inc, recorded);
+    let rest = journal::transfer_rest(&t.ek_version, &t.ct, &t.enc, &t.nonce, &t.credit_anchor);
+    assert_eq!(rest, field::<32>(get("rest_transfer"), "rest_transfer"));
+    let prefix = field::<32>(get("append_1"), "append_1");
+    let fold = |inc| {
+        let meta = journal::meta(journal::TRANSFER_KIND, &src, inc, &rest);
+        Domain::Pending.fold(&prefix, &t.commitment, &meta)
+    };
+    let expected =
+        hex::decode("14e6cb37e1672d0820084d373b64592293599f8e097cc0e50e3242446ebfd95e").unwrap();
+    assert_eq!(fold(&t.src_inc).as_slice(), expected);
+    assert_ne!(fold(&reopened), fold(&t.src_inc));
+    assert_ne!(fold(&recipient), fold(&t.src_inc));
+    assert_eq!(fold(&recipient), field::<32>(get("append_2"), "append_2"));
 }

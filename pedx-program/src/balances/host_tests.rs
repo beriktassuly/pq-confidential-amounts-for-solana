@@ -75,6 +75,8 @@ fn authenticated_exclusion_returns_to_the_live_source() {
         &mut destination,
         &[src_account],
         &chunk,
+        #[cfg(feature = "retained")]
+        None,
     )
     .unwrap();
     assert_eq!(destination.state.parked.count, [0; 8]);

@@ -1824,14 +1824,14 @@ dependencies = [
 
 [[package]]
 name = "pedx-bench"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "x-wing",
 ]
 
 [[package]]
 name = "pedx-core"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "curve25519-dalek 4.1.3",
@@ -1857,24 +1857,26 @@ dependencies = [
 
 [[package]]
 name = "pedx-program"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "pedx-core",
  "solana-account-info",
  "solana-address 2.7.0",
  "solana-clock 3.2.1",
+ "solana-cpi",
  "solana-msg",
  "solana-program-entrypoint",
  "solana-program-error",
  "solana-sysvar",
  "solana-zk-elgamal-proof-interface",
+ "spl-token-2022-interface",
  "spl-token-confidential-transfer-proof-extraction",
 ]
 
 [[package]]
 name = "pedx-tests"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "agave-feature-set",
  "bytemuck",

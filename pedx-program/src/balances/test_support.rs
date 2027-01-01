@@ -256,7 +256,15 @@ pub(super) fn run_chunk(
         false,
     );
     let extra: Vec<AccountInfo> = sources.iter_mut().map(|source| source.info()).collect();
-    sealed::process_chunk(&PROGRAM, &account, destination, &extra, &chunk)
+    sealed::process_chunk(
+        &PROGRAM,
+        &account,
+        destination,
+        &extra,
+        &chunk,
+        #[cfg(feature = "retained")]
+        None,
+    )
 }
 
 /// Account layout for a call through `process`.

@@ -16,6 +16,12 @@ entrypoint!(process_instruction);
 mod balances;
 #[cfg(feature = "devnet-bootstrap")]
 mod bootstrap;
+#[cfg(feature = "bridge")]
+mod bridge;
+#[cfg(feature = "claim")]
+mod claim;
+#[cfg(feature = "policy")]
+mod policy;
 
 fn reject(error: PedxError) -> ProgramError {
     ProgramError::Custom(error.code())
@@ -26,6 +32,13 @@ fn process_instruction(
     accounts: &[AccountInfo],
     data: &[u8],
 ) -> ProgramResult {
+    #[cfg(feature = "bridge")]
+    match data.first() {
+        Some(0x40..=0x4f) => return bridge::process(program_id, accounts, data),
+        // Disallow mock initialization, retained-bank setup and devnet bootstrap.
+        Some(0 | 9 | 10 | 0xe0 | 0xe1) => return Err(ProgramError::Custom(6407)),
+        _ => {}
+    }
     match data {
         [] if accounts.is_empty() => {
             msg!("PedX hello");
@@ -35,6 +48,22 @@ fn process_instruction(
         [bootstrap::ACCOUNT, payload @ ..] => bootstrap::account(program_id, accounts, payload),
         #[cfg(feature = "devnet-bootstrap")]
         [bootstrap::MINT, payload @ ..] => bootstrap::mint(program_id, accounts, payload),
+        #[cfg(feature = "retained")]
+        [pedx_core::retained::INIT, payload @ ..] => {
+            balances::records::init(program_id, accounts, payload)
+        }
+        #[cfg(feature = "retained")]
+        [pedx_core::retained::REQUEUE, payload @ ..] => {
+            balances::records::requeue(program_id, accounts, payload)
+        }
+        #[cfg(feature = "claim")]
+        [pedx_core::claim::VERIFY, payload @ ..] => claim::process(program_id, accounts, payload),
+        #[cfg(feature = "policy")]
+        [pedx_core::policy::SEND | pedx_core::policy::CONFIGURE | pedx_core::policy::COLLECT, ..] => {
+            policy::process(program_id, accounts, data)
+        }
+        #[cfg(feature = "policy")]
+        [pedx_core::wire::TRANSFER, ..] => Err(ProgramError::Custom(6407)),
         [0xf0] => check_context::<BatchedRangeProofU128Data, BatchedRangeProofContext>(
             program_id, accounts,
         ),

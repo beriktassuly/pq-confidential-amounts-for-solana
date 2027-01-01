@@ -40,8 +40,13 @@ pub(super) fn transfer_pq(
     let [src, dst, owner, mint, instructions] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    let mut source = account_state(program_id, src)?;
-    if authorize(program_id, &source, owner, mint)? != wire::ACTIVE {
+    #[cfg(not(feature = "retained"))]
+    let source = &mut *account_state(program_id, src)?;
+    #[cfg(feature = "retained")]
+    let mut source_data = records::raw(program_id, src)?;
+    #[cfg(feature = "retained")]
+    let (source, _) = records::split(&mut source_data, src.key.as_array())?;
+    if authorize(program_id, source, owner, mint)? != wire::ACTIVE {
         return Err(reject(PedxError::ModeBlocked));
     }
     require_initialized(&source.state)?;
@@ -78,12 +83,30 @@ pub(super) fn transfer_pq(
     if src.key == dst.key {
         return Err(reject(PedxError::SelfTransfer));
     }
-    let mut receiver = account_state(program_id, dst)?;
+    #[cfg(not(feature = "retained"))]
+    let receiver = &mut *account_state(program_id, dst)?;
+    #[cfg(feature = "retained")]
+    let mut receiver_data = records::raw(program_id, dst)?;
+    #[cfg(feature = "retained")]
+    let (receiver, banks) = records::split(&mut receiver_data, dst.key.as_array())?;
     require_initialized(&receiver.state)?;
     if receiver.mint != *mint.key.as_array() || receiver.state.ek_version != transfer.ek_version {
         return Err(reject(PedxError::RecipientMismatch));
     }
     append_credit(&mut receiver.state, commitment, meta)?;
+    #[cfg(feature = "retained")]
+    if let Some(mut banks) = banks {
+        banks.push(
+            &receiver.state,
+            wire::ExcludedEntry {
+                commitment,
+                kind: journal::TRANSFER_KIND,
+                src: src.key.to_bytes(),
+                src_inc: transfer.src_inc,
+                rest,
+            },
+        )?;
+    }
     save_available(&mut source.state, remaining, &transfer.owner, new_seq);
     source.state.out_counter = counter.to_le_bytes();
     Ok(())

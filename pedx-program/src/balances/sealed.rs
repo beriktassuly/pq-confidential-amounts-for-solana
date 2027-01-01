@@ -1,3 +1,5 @@
+#[cfg(feature = "retained")]
+use super::records::{self, Banks};
 use super::{
     append_credit, next_owner_seq, pending_full, require_incarnation, reset_pending,
     save_available, INITIALIZED,
@@ -37,6 +39,7 @@ pub(super) fn process_chunk<'info>(
     destination: &mut MockAccount,
     extra: &[AccountInfo<'info>],
     chunk: &Chunk<'_>,
+    #[cfg(feature = "retained")] mut banks: Option<Banks<'_>>,
 ) -> Result<(), ProgramError> {
     let state = &mut destination.state;
     let remaining = u64::from_le_bytes(state.cursor.remaining)
@@ -64,6 +67,10 @@ pub(super) fn process_chunk<'info>(
         return Err(reject(PedxError::ChunkGenesis));
     }
 
+    #[cfg(feature = "retained")]
+    if let Some(records) = banks.as_ref() {
+        records.check_suffix(remaining, chunk)?;
+    }
     // One aggregate per class lets homogeneous chunks subtract from sealed
     // and, where applicable, add to available once per chunk.
     let mut accepted = None;
@@ -113,6 +120,8 @@ pub(super) fn process_chunk<'info>(
                             incarnation,
                             entry,
                             meta,
+                            #[cfg(feature = "retained")]
+                            banks.as_mut(),
                         )?
                     }
                     journal::TRANSFER_KIND => {
@@ -148,6 +157,10 @@ pub(super) fn process_chunk<'info>(
         }
     }
 
+    #[cfg(feature = "retained")]
+    if let Some(records) = banks {
+        records.clear_suffix(remaining, chunk.count())?;
+    }
     let state = &mut destination.state;
     if let Some((available, owner, seq)) = owner_update {
         save_available(state, available, owner, seq);
@@ -192,9 +205,16 @@ fn try_return(
         return Ok(false);
     }
     let mut data = info.try_borrow_mut_data()?;
+    #[cfg(not(feature = "retained"))]
     let Ok(source) = bytemuck::try_from_bytes_mut::<MockAccount>(&mut data) else {
         return Ok(false);
     };
+    #[cfg(feature = "retained")]
+    let Some(()) = records::live_prefix(&data, &destination.mint, &entry.src_inc) else {
+        return Ok(false);
+    };
+    #[cfg(feature = "retained")]
+    let (source, mut banks) = records::split(&mut data, info.key.as_array())?;
     return_credit(
         source,
         &destination.mint,
@@ -202,6 +222,8 @@ fn try_return(
         destination.state.incarnation,
         entry,
         meta,
+        #[cfg(feature = "retained")]
+        banks.as_mut(),
     )
 }
 
@@ -212,6 +234,7 @@ fn return_credit(
     destination_inc: [u8; 8],
     entry: &ExcludedEntry,
     meta: Bytes32,
+    #[cfg(feature = "retained")] banks: Option<&mut Banks<'_>>,
 ) -> Result<bool, ProgramError> {
     if source.state.flags != INITIALIZED
         || source.mint != *mint
@@ -233,6 +256,19 @@ fn return_credit(
             .ok_or(ProgramError::InvalidAccountData)?;
     } else {
         append_return(&mut source.state, entry.commitment, return_meta)?;
+        #[cfg(feature = "retained")]
+        if let Some(banks) = banks {
+            banks.push(
+                &source.state,
+                ExcludedEntry {
+                    commitment: entry.commitment,
+                    kind: journal::RETURN_KIND,
+                    src: *destination_key,
+                    src_inc: destination_inc,
+                    rest: meta,
+                },
+            )?;
+        }
     }
     Ok(true)
 }

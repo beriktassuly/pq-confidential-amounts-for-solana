@@ -2,6 +2,7 @@ mod fixture;
 mod h5;
 mod measurements;
 mod negative;
+mod novelty;
 mod properties;
 
 use fixture::{accept, chunk_ix, fold, instruction, Fixture, Wallet};

@@ -17,6 +17,8 @@ use solana_zk_elgamal_proof_interface::proof_data::{
 };
 
 mod owner;
+#[cfg(feature = "retained")]
+pub(super) mod records;
 mod sealed;
 
 #[cfg(test)]
@@ -45,9 +47,18 @@ pub(super) fn process(
     let [account, owner, mint, extra @ ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    let mut account_data = account_state(program_id, account)?;
-    let mode = authorize(program_id, &account_data, owner, mint)?;
+    #[cfg(not(feature = "retained"))]
+    let account_data = &mut *account_state(program_id, account)?;
+    #[cfg(feature = "retained")]
+    let mut data = records::raw(program_id, account)?;
+    #[cfg(feature = "retained")]
+    let (account_data, banks) = records::split(&mut data, account.key.as_array())?;
+    let mode = authorize(program_id, account_data, owner, mint)?;
     if let Instruction::Init(init) = instruction {
+        #[cfg(feature = "retained")]
+        if banks.is_some() {
+            return Err(ProgramError::AccountAlreadyInitialized);
+        }
         if mode != wire::ACTIVE {
             return Err(reject(PedxError::ModeBlocked));
         }
@@ -60,28 +71,65 @@ pub(super) fn process(
     }
     require_initialized(&account_data.state)?;
     match instruction {
-        Instruction::Deposit(amount) if mode == wire::ACTIVE => {
-            deposit(&mut account_data, account.key.as_array(), amount)
-        }
+        Instruction::Deposit(amount) if mode == wire::ACTIVE => deposit(
+            account_data,
+            account.key.as_array(),
+            amount,
+            #[cfg(feature = "retained")]
+            banks,
+        ),
         Instruction::Apply(apply) if mode < wire::FROZEN => {
-            apply_pending(&mut account_data.state, account.key.as_array(), apply)
+            #[cfg(not(feature = "retained"))]
+            {
+                apply_pending(&mut account_data.state, account.key.as_array(), apply)
+            }
+            #[cfg(feature = "retained")]
+            {
+                apply_pending(&mut account_data.state, account.key.as_array(), apply)?;
+                if let Some(mut banks) = banks {
+                    banks.clear_pending(apply.count)?;
+                }
+                Ok(())
+            }
         }
         Instruction::Seal if mode < wire::FROZEN => {
-            sealed::seal(&mut account_data.state, account.key.as_array())
+            #[cfg(not(feature = "retained"))]
+            {
+                sealed::seal(&mut account_data.state, account.key.as_array())
+            }
+            #[cfg(feature = "retained")]
+            {
+                sealed::seal(&mut account_data.state, account.key.as_array())?;
+                if let Some(banks) = banks {
+                    banks.rotate(account_data, account.key.as_array())?;
+                }
+                Ok(())
+            }
         }
-        Instruction::Process(chunk) if mode < wire::FROZEN => {
-            sealed::process_chunk(program_id, account, &mut account_data, extra, &chunk)
-        }
+        Instruction::Process(chunk) if mode < wire::FROZEN => sealed::process_chunk(
+            program_id,
+            account,
+            account_data,
+            extra,
+            &chunk,
+            #[cfg(feature = "retained")]
+            banks,
+        ),
         Instruction::Withdraw(withdraw) if mode < wire::FROZEN => {
-            owner::withdraw_pq(&mut account_data, withdraw, extra)
+            owner::withdraw_pq(account_data, withdraw, extra)
         }
         Instruction::RequeueReturn(item) if mode < wire::FROZEN => {
+            #[cfg(feature = "retained")]
+            if banks.is_some() {
+                return Err(reject(PedxError::InvalidWire));
+            }
             sealed::requeue_return(&mut account_data.state, account.key.as_array(), item)
         }
         _ => Err(reject(PedxError::ModeBlocked)),
     }
 }
 
+#[cfg(not(feature = "retained"))]
 fn account_state<'a>(
     program_id: &Address,
     info: &'a AccountInfo,
@@ -195,7 +243,12 @@ fn write_initial_state(
     };
     Ok(())
 }
-fn deposit(account: &mut MockAccount, key: &Bytes32, amount: u64) -> Result<(), ProgramError> {
+fn deposit(
+    account: &mut MockAccount,
+    key: &Bytes32,
+    amount: u64,
+    #[cfg(feature = "retained")] banks: Option<records::Banks<'_>>,
+) -> Result<(), ProgramError> {
     if amount == 0 {
         return Err(reject(PedxError::ZeroDeposit));
     }
@@ -204,13 +257,31 @@ fn deposit(account: &mut MockAccount, key: &Bytes32, amount: u64) -> Result<(), 
         .ok_or(reject(PedxError::PublicFunds))?;
     let commitment = points::public_commitment(amount).ok_or(ProgramError::InvalidArgument)?;
     let state = &mut account.state;
+    #[cfg(feature = "retained")]
+    let rest = journal::deposit_rest(amount);
     let meta = journal::meta(
         journal::DEPOSIT_KIND,
         key,
         &state.incarnation,
+        #[cfg(feature = "retained")]
+        &rest,
+        #[cfg(not(feature = "retained"))]
         &journal::deposit_rest(amount),
     );
     append_credit(state, commitment, meta)?;
+    #[cfg(feature = "retained")]
+    if let Some(mut banks) = banks {
+        banks.push(
+            state,
+            wire::ExcludedEntry {
+                commitment,
+                kind: journal::DEPOSIT_KIND,
+                src: *key,
+                src_inc: state.incarnation,
+                rest,
+            },
+        )?;
+    }
     account.public_balance = public.to_le_bytes();
     Ok(())
 }
