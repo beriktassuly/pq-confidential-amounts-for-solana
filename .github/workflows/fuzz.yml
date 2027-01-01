@@ -33,7 +33,7 @@ jobs:
       - run: bash scripts/check.sh fuzz-setup
       - run: bash scripts/check.sh fuzz
         env:
-          PEDX_FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '300' || '20' }}
+          PEDX_FUZZ_SECONDS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '300' || '20' }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

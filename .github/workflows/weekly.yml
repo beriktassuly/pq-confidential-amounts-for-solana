@@ -54,6 +54,7 @@ jobs:
           name: state-machine-bundle
           path: target/weekly
       - name: Run 1,000 sequences
+        shell: bash
         env:
           SHARD: ${{ matrix.shard }}
           PROPTEST_CASES: '1000'
@@ -62,15 +63,25 @@ jobs:
           cp target/weekly/pedx_program.so target/deploy/
           chmod +x target/weekly/state-machine
           export PROPTEST_RNG_SEED=$((GITHUB_RUN_ID * 10 + SHARD))
+          log=target/state-machine.log
+          printf 'Commit %s, shard %s, seed %s, cases %s\n' \
+            "$GITHUB_SHA" "$SHARD" "$PROPTEST_RNG_SEED" "$PROPTEST_CASES" | tee "$log"
           start=$SECONDS
           (
             cd pedx-tests
             ../target/weekly/state-machine --ignored --exact \
               properties::state_machine_preserves_value_and_owner_records
-          )
+          ) 2>&1 | tee -a "$log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$log"
           printf 'Shard %s, seed %s, %s sequences, %s seconds\n' \
             "$SHARD" "$PROPTEST_RNG_SEED" "$PROPTEST_CASES" "$((SECONDS - start))" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+            | tee -a "$log" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: state-machine-log-${{ matrix.shard }}
+          path: target/state-machine.log
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

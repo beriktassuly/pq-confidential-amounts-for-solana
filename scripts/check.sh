@@ -116,7 +116,8 @@ case "${1:-}" in
     cu)
         trap 'du -sh target 2>/dev/null || true; du -sh target/build target/deploy 2>/dev/null || true; df -h .' EXIT
         build_sbf
-        cargo_pinned test --locked -p pedx-tests --no-fail-fast -- --ignored --nocapture --skip properties:: --skip token_2022_baseline
+        # Run the optional program profiles separately via reproduce-profiles.sh.
+        cargo_pinned test --locked -p pedx-tests --test cu --test h2 --test s16 --test stage3a --no-fail-fast -- --ignored --nocapture --skip properties:: --skip token_2022_baseline
         ;;
     token-2022-baseline)
         program="$PWD/target/token-2022-baseline/spl_token_2022-11.1.0.so"

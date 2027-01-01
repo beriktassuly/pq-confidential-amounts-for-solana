@@ -30,6 +30,13 @@ jobs:
           restore-keys: native-${{ runner.os }}-
       - run: bash scripts/check.sh setup
       - run: bash scripts/check.sh native
+      - name: Lint and test each program profile separately
+        run: |
+          rust=$(awk -F '"' '/^host-rust = / { print $2; exit }' Cargo.toml)
+          for profile in retained claim policy bridge; do
+            cargo +"$rust" clippy --locked -p pedx-program --all-targets --features "$profile" -- -D warnings
+            cargo +"$rust" test --locked -p pedx-program --lib --features "$profile"
+          done
       - run: bash scripts/check.sh quantum
       - run: bash scripts/check.sh negative
 
@@ -61,14 +68,50 @@ jobs:
           if-no-files-found: ignore
 
   reproducible:
-    name: Compare clean SBF builds and verify published checksums
+    name: Compare six clean SBF builds against their checksums
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
       - run: bash scripts/elf.sh
       - uses: actions/upload-artifact@v7
         with:
           name: pedkem-elf
-          path: target/elf/
+          path: |
+            target/elf/SHA256SUMS
+            target/elf/pedx_program-ordinary.so
+            target/elf/pedx_program-devnet-bootstrap.so
+            target/elf/pedx_program-bridge.so
+            target/elf/pedx_program-claim.so
+            target/elf/pedx_program-policy.so
+            target/elf/pedx_program-retained.so
+          if-no-files-found: error
+
+  profiles:
+    name: Credit recovery, snapshot claims, audit, fees and Token-2022 bridge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install pinned build tools and vector checker dependencies
+        run: |
+          bash scripts/check.sh setup
+          bash scripts/install-profile-tools.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          python3 -m pip install --only-binary=:all: cryptography==50.0.1
+      - name: Replay transfers, verify measurements and benchmark the client
+        run: bash scripts/reproduce-profiles.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: profile-measurements
+          path: target/profile-logs/
           if-no-files-found: error

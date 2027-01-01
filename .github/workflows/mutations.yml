@@ -65,3 +65,29 @@ jobs:
           name: mutations-${{ matrix.suite }}-${{ strategy.job-index }}
           path: target/mutations/
           if-no-files-found: error
+
+  profiles:
+    name: Selected host mutations for credit and program profiles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/bin/cargo-mutants
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: mutants-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          restore-keys: mutants-${{ runner.os }}-
+      - run: bash scripts/check.sh setup
+      - run: bash scripts/mutations.sh setup
+      - run: bash scripts/profile-mutations.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: profile-mutations
+          path: target/profile-mutations/
+          if-no-files-found: error
