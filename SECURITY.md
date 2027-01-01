@@ -14,11 +14,12 @@ In scope: flaws in the construction itself, not only in this code. The security 
 
 The full list is in the [README](README.md#limitations). The ones that matter most for security:
 
-- Accounts are mocked; nothing is integrated into Token-2022.
+- The ordinary program uses mock accounts. The [Token-2022 adapter](BRIDGE.md) depends on trusted configuration and uses a separate vault for one mint.
 - Soundness is not post-quantum. After a discrete-log break, commitments stop binding and range proofs stop being sound. Post-quantum migration is not implemented.
-- Auditor support, confidential fees and key rotation are not implemented. Variants of the design other than the one in SPEC.md are not implemented either.
-- Receivers and senders depend on transaction history, and a receiver's pending log can be filled with credits it cannot open.
-- How a sender obtains and authenticates a receiver's encapsulation key is not specified.
-- The `x-wing` and `ml-kem` crates have no independent audit, and PedKEM uses their `hazmat` interface for derandomized encapsulation.
+- The [policy profile](POLICY.md) does not guarantee [audit delivery](AUDIT.md). Percentage fees disclose the opening. No profile implements confidential percentage fees or key rotation.
+- The [snapshot checker](CLAIM.md) verifies a public opening. It neither identifies a beneficiary nor enforces one-time redemption.
+- A flood of unreadable credits can fill the pending log. [Retained records](RETAINED.md) support exclusion without the original transaction. They cannot recover lost openings or supply overflow witnesses.
+- Registered credit preparation compares the proposed destination, version and key digest with a caller-supplied snapshot. The wallet must establish its authenticity and freshness.
+- The default client uses the derandomized `hazmat` interface. The [randomized client](RANDOMIZED.md) relies on a fresh, independent encapsulation draw. Neither path carries an audit or certification claim.
 - X-Wing timing in WASM was measured under Node.js only, not in a browser.
 - The default build contains test-only instructions (the proof probes `0xF0`–`0xF3` and a smoke instruction), and the devnet build adds two bootstrap instructions (`devnet-bootstrap` feature). None of them must ever ship.

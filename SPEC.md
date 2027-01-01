@@ -1,6 +1,8 @@
 # PedKEM protocol specification
 
-Prototype, protocol label `pedx1`, release v0.3.2. PedKEM is the construction; `pedx` is its code name in crates, labels and identifiers, and the KEM is X-Wing throughout.
+PedKEM uses the protocol label `pedx1` and X-Wing for encapsulation. The crates use the code name `pedx`. This document specifies the ordinary program. The 0.4.0 client retains the v0.3.2 base wire format.
+
+[PROFILES.md](PROFILES.md) describes separate builds for [retained records](RETAINED.md), [read-only claims](CLAIM.md), the [Token-2022 adapter](BRIDGE.md) and [audit](AUDIT.md) with [public fees](POLICY.md). Each has its own account or instruction requirements. The [randomized client](RANDOMIZED.md) can use the ordinary program.
 
 Releases are told apart by their git tags, not by the label. The account layout and some instructions changed in v0.3.2. See [Versions](#versions) before decoding archived records.
 
@@ -58,7 +60,13 @@ A credit carries the opening of one commitment from the source account `src` to 
 
 ### Sender
 
-Inputs are `mint`, `src`, `dst`, the amount `x` as `u64`, the source's `out_counter` and `available_src` before the transfer, and the receiver's `ek_dst`, registered `ek_hash_dst` and `ek_version_dst`. The caller MUST obtain the hash and version from the authenticated receiver account. The library checks the hash and parses the key before drawing randomness. The program checks the version at execution.
+Inputs are `mint`, `src`, `dst`, the amount `x` as `u64`, the source's `out_counter` and `available_src` before the transfer, and the receiver's `ek_dst`, registered `ek_hash_dst` and `ek_version_dst`. Before requesting payment entropy, the wallet MUST authenticate a current receiver snapshot including address, program ownership, initialization, mint, key hash and version. An untrusted directory can supply the public key and proposed version. It cannot supply its own trusted registration. A self-consistent RPC reply alone does not establish origin or freshness.
+
+The client method `RootKeys::encrypt_registered_credit(payment, address, receiver)` takes the proposed fields and a separate authenticated address and `MockAccount`. It checks `dst`, mint, initialized flags, `ek_version` and `ek_hash` against that snapshot. A mismatch returns `CreditError::RegistrationMismatch`. The client then compares SHA-256 of the supplied 1,216 bytes with the registered digest and parses those bytes as an X-Wing key. Either failure returns `CreditError::InvalidReceiverKey`. Only then may it request the draw below. A failed draw returns `CreditError::Entropy` without encapsulation or retry.
+
+The lower-level v0.3.2 call `RootKeys::encrypt_credit` takes one version, `Payment.channel.version`. A caller using it MUST first perform the snapshot checks above and either copy the authenticated version or reject a different proposed version. The call checks digest and key encoding. It cannot independently detect a stale version. Neither method obtains or authenticates a snapshot. Both use the same credit and proof formats.
+
+At execution `TransferPq` separately compares the mint and key version with current receiver state. It can still return program error 6013 after a successful preflight. It receives neither the supplied key nor a proposed key digest. A matching version alone does not authenticate key material or guarantee that a credit will open.
 
 ```text
 rho[64] ‖ nonce[16] ‖ rho_pr[64] = random[144]
@@ -85,6 +93,10 @@ The credit is `(C, ct, enc, nonce, a)`.
 `rho` enters both the XOR and the mask derivation. Within one wallet the 256 bytes after the PRF tag encode exactly the credit key (mint, source, counter, receiver, amount, full draw). Each component has a fixed width. A change to any component, including only `rho_pr`, changes the PRF input. For the same registered receiver key and version, repeated inputs give identical credits on successful preparation. Distinct inputs may still have accidental output collisions.
 
 `eseed` is derived under `k_es` over the fixed-width nonce, payment fields, blinding, receiver key hash and version. This binds its derivation to the registered key subject to the hash and PRF assumptions.
+
+#### Randomized client experiment
+
+Everything above about `eseed` and byte-identical repeated credits applies to the default mode D. [Mode R](RANDOMIZED.md) uses the separate entry point `RootKeys::encrypt_registered_credit_randomized`. After the same preflight, tuple draw and identity tests, R requests another 64 bytes from the OS for X-Wing. It requires separate fresh private randomness, including on a retry. Failure MUST return `CreditError::EncapsulationEntropy` without a credit. R replaces the `eseed` computation and the sender encapsulation line with randomized X-Wing encapsulation. R has the same channel derivation, receiver, proof and instruction formats as D. No on-chain field selects or attests to a mode.
 
 ### Receiver
 
@@ -331,7 +343,7 @@ The program checks range proofs, the hash log, sequence numbers and the commitme
 
 **Sender**
 
-- MUST verify `SHA256(ek) = ek_hash` and use the receiver's current `ek_version`.
+- MUST check the address, mint, authenticated registration and key encoding before the payment draw as specified in [Sender](#sender). A sender MUST NOT rely on a later instruction rejection for this check.
 - MUST set `src_inc` to the incarnation of the source account.
 - MUST follow the randomness and identity rules of [Credit](#sender).
 - MUST build its range proofs with the prover of [Range-proof prover](#range-proof-prover).
@@ -462,19 +474,22 @@ This section states what the formats rely on. It is not a proof.
 
 **After a discrete-log break.** Commitments stop binding and range proofs stop being sound, so amounts stay hidden but tokens can be forged. The anchors `a` and `A` do not depend on discrete log; what a migration can build on them is discussed in [DESIGN.md](DESIGN.md#7-migration-and-q-day).
 
-**Not provided.** Post-quantum soundness; auditor access; availability of transaction history, on which receivers and senders depend; protection of a receiver against a flood of credits beyond the `max_pending` limit and the exclusion mechanism; distribution and rotation of encapsulation keys.
+**Outside the ordinary profile.** Post-quantum soundness; auditor access; availability of transaction history, on which receivers and senders depend; protection of a receiver against a flood of credits beyond the `max_pending` limit and the exclusion mechanism; distribution and rotation of encapsulation keys.
 
 ## Versions
 
 The protocol label `pedx1` is the same in every release. A release is identified by its git tag.
 
-| Tag | Formats |
+| Version | Formats |
 | --- | --- |
 | `v0.1.0` | historical H4 mainnet data and original devnet run |
 | `v0.2.0` | the formats of that release |
 | `v0.3.0` | the formats of that release |
 | `v0.3.1` | archived [devnet H3](data/devnet-v0.3.1) format |
-| `v0.3.2` | this document |
+| `v0.3.2` | base formats used by this document |
+| 0.4.0 (unreleased) | same base credit bytes and account layout, checked client preparation and separate opt-in profiles |
+
+The registered client methods compare receiver state before requesting entropy. The randomized method `RootKeys::encrypt_registered_credit_randomized` also requests a separate encapsulation draw. Downstream exhaustive matches on `CreditError` must account for `RegistrationMismatch` and `EncapsulationEntropy`. The first indicates a failed snapshot comparison and the second a failed encapsulation draw.
 
 v0.3.2 changes the client, program and account layout. Use the tag that produced a dataset to decode it. No in-place account upgrade or historical-data conversion is supplied.
 

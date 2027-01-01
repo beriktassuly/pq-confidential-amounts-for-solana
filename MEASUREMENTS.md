@@ -1,18 +1,20 @@
 # Measurements
 
+This record covers the v0.3.2 control and earlier runs. To measure the 0.4.0 profiles, follow [PROFILES.md](PROFILES.md). The replay writes observations to `target/profile-logs/`. [The table generator](scripts/analyze-profiles.py) reduces the traces, and [the accounting checks](scripts/account-profiles.py) verify the totals. Version-specific timings and test counts below remain historical.
+
 Local measurements for v0.3.2 use LiteSVM 0.18.2, Agave 4.3.2 and v1 messages. The [PedKEM regression files](pedx-tests/baselines) pin CU and byte counts for the listed cases. The separate Token-2022 comparison reports its figures without pinning them. Normal PedKEM transfers carry one Ed25519 signature. Some setup transactions in the comparison carry two.
 
 **Historical data.** H3 on the v0.3.1 format used commit `b60d4b1`. Its tag-specific client is required to read those accounts. H3 on v0.1.0, H4, mainnet observations, and the WASM log are archived with their original versions. No H3, H4 or mainnet measurement was repeated for v0.3.2. The earlier H5 profile remains an illustration of a different binary.
 
 **Build.** The [release build](scripts/elf.sh) starts from `ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391` (linux/amd64). It checks the rustup bootstrap, Agave archive and platform-tools archive by SHA-256. Host Rust 1.97.1, cargo-build-sbf 4.4.0, platform-tools v1.57, SBPF v3. The Cargo registry and Rust toolchains live at fixed container paths. The driver's default cwd remapping stays enabled, incremental compilation is off, the build epoch is zero and every pass starts with fresh sources and a fresh target directory. Host path names do not enter the source archive. The two passes have deliberately different path lengths. Ubuntu host utilities are installed from the distribution, so verify the binary checksums as well as the base image.
 
-Run `bash scripts/elf.sh` on a clean committed checkout with Docker and Git. Check `target/elf/SHA256SUMS` and the two programs named `pedx_program-ordinary.so` and `pedx_program-devnet-bootstrap.so`. Only the latter accepts the two test-network bootstrap instructions. The build performs no deployment. Running `bash scripts/check.sh cu` on a host with a different registry path may give a different file digest.
+Run `bash scripts/elf.sh` on a clean committed checkout with Docker and Git. For the control check `target/elf/SHA256SUMS` and the two programs named `pedx_program-ordinary.so` and `pedx_program-devnet-bootstrap.so`. Only the latter accepts the two test-network bootstrap instructions. The build performs no deployment. Running `bash scripts/check.sh cu` on a host with a different registry path may give a different file digest.
 
-The two ordinary builds produced 50,080 bytes each. Both bootstrap builds produced 52,488 bytes. The [SHA-256 file](pedx-tests/baselines/elf.sha256) is checked in CI.
+The two v0.3.2 ordinary builds produced 50,080 bytes each. Both bootstrap builds produced 52,488 bytes. The [SHA-256 file](pedx-tests/baselines/elf.sha256) is checked in CI.
 
 ## Source size
 
-Run cloc 1.98 from the repository root on Linux. `cloc pedx-program/src` gives 2,781 Rust code lines including local tests. `cloc pedx-core/src/*.rs` gives 872. Exclude exactly the last eight test module declarations and attributes of `crypto.rs` (four pairs) to get 864 production lines. `cloc pedx-core/src/prover` gives 868 including tests. `cloc scripts/verify-spec.py` gives 273 Python lines. All counts use the code column.
+For these historical counts run cloc 1.98 from a v0.3.2 checkout on Linux. `cloc pedx-program/src` gives 2,781 Rust code lines including local tests. `cloc pedx-core/src/*.rs` gives 872. Exclude exactly the last eight test module declarations and attributes of `crypto.rs` (four pairs) to get 864 production lines. `cloc pedx-core/src/prover` gives 868 including tests. `cloc scripts/verify-spec.py` gives 273 Python lines. All counts use the code column.
 
 ## Summary
 
@@ -190,7 +192,7 @@ The estimate covered the cryptography (1,769 CU); the remaining ≈780 CU is the
 
 ## H6: X-Wing timing
 
-The three native runs and the WASM runs in this section are historical. For current timings see the v0.3.2 rerun below.
+The three native runs and the WASM runs in this section are historical. For the v0.3.2 timings see the rerun below.
 
 AMD EPYC 7763, 4 vCPU, `release`. Each run warms up with 256 pairs, then times 10,000 EncapsulateDerand + Decapsulate pairs (including key expansion inside Decapsulate). `bash scripts/check.sh bench`.
 

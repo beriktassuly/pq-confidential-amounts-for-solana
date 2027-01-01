@@ -1,15 +1,30 @@
 # pq-confidential-amounts-for-solana
 
-**PedKEM v0.3.2** (Pedersen commitments + a KEM; code name `pedx`) keeps Solana Token-2022 confidential amounts private against an adversary who records the ledger today and obtains a quantum computer later ("harvest now, decrypt later", HNDL).
+**PedKEM** is a research prototype for confidential transfers on Solana. It aims to keep amounts private against an adversary who records the ledger today and obtains a quantum computer later ("harvest now, decrypt later", HNDL). The crates use the name `pedx`.
 
 The program performs amount arithmetic on Pedersen commitments. The ledger also carries the encapsulation, masked openings and hash anchors. The opening of each commitment travels to the receiver through a key encapsulation mechanism; this repository instantiates it with [X-Wing](https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem-11) (ML-KEM-768 + X25519). It holds a working Solana program, the client cryptography, tests and measurements.
 
 PedKEM protects the *confidentiality of amounts* only. It does not make Solana post-quantum: signatures, range-proof soundness and the binding of commitments still rest on discrete logarithms. See [Limitations](#limitations).
 
 > [!WARNING]
-> Research prototype. Not audited. Do not use with real funds. Token accounts are mocked; the program is not integrated into Token-2022.
+> Unaudited research software. Never use real assets. The default program uses mock token accounts. The separate [Token-2022 adapter](BRIDGE.md) runs in LiteSVM and requires a trusted configuration.
 
 PedKEM verifies range proofs with the native ZK ElGamal Proof Program. That program was disabled on mainnet-beta on 19 June 2025 (epoch 805) after a vulnerability report ([post-mortem](https://solana.com/news/post-mortem-june-25-2025)) and re-enabled in June 2026. Program costs and transaction sizes come from local LiteSVM. The older network experiments used devnet for transfers and read-only mainnet queries for history availability.
+
+## Credit recovery and optional profiles
+
+The [0.4.0 changes](CHANGELOG.md) preserve the default v0.3.2 wire format. A sender can now check a proposed registration against a separately authenticated receiver snapshot before requesting randomness. Wallets that match on `CreditError` must handle two new cases.
+
+| Question | Local test or profile |
+| --- | --- |
+| Can a receiver still spend while one transfer is unreadable? | [Three payments](pedx-tests/tests/stage3a/novelty.rs) exercises two senders, a failed opening, partial acceptance and a separate payer Apply. |
+| Can a transfer be excluded without retrieving the original transaction? | [Retained records](RETAINED.md) keep two banks of exclusion metadata. Missing openings and overflow witnesses still matter. |
+| What does a frozen snapshot establish? | [Claim verification](CLAIM.md) checks one public opening of the available balance. It does not authorize payment or prevent replay. |
+| Can the client use a fresh encapsulation draw? | [Randomized encapsulation](RANDOMIZED.md) takes a separate draw and has different assumptions about randomness failure. |
+| Can the mock balances be backed by tokens? | [Bridge](BRIDGE.md) locks and releases tokens for one configured mint through the unmodified Token-2022 program. |
+| What can a third party inspect or charge? | [Audit](AUDIT.md) and [public fees](POLICY.md) share a policy profile. A malformed envelope can prevent audit, and a percentage fee reveals the opening. |
+
+See [PROFILES.md](PROFILES.md) for the toolchain, control checkout and replay. Build one program profile at a time. The bridge and policy tests run separately.
 
 ## Problem
 
@@ -60,7 +75,7 @@ flowchart LR
 
 ### What a harvest-now adversary learns
 
-The adversary holds the whole ledger and, later, a quantum computer.
+This table covers the default protocol under the assumptions in [DESIGN.md](DESIGN.md). The adversary holds the whole ledger and, later, a quantum computer.
 
 | On chain | Protected by | Learns `x`? |
 | --- | --- | --- |
@@ -76,9 +91,9 @@ A discrete-log break does not reveal amounts. It does let an attacker open a com
 
 ## Results
 
-[MEASUREMENTS.md](MEASUREMENTS.md) distinguishes the current local runs from earlier measurements. [devnet/PROTOCOL.md](devnet/PROTOCOL.md) documents changes made during data collection. There is no network recovery measurement for v0.3.2.
+[MEASUREMENTS.md](MEASUREMENTS.md) records the v0.3.2 control and earlier experiments. The table below summarizes those runs. Use [the profile replay](PROFILES.md) to measure the optional programs. [devnet/PROTOCOL.md](devnet/PROTOCOL.md) documents the historical network experiments.
 
-The devnet and mainnet measurements (H3, H4 and the mainnet probes) and the files in [`data`](data) outside `data/devnet-v0.3.1` were made on release v0.1.0. Releases through v0.3.2 changed the formats ([SPEC.md](SPEC.md#versions)). H3 was repeated on v0.3.1 ([MEASUREMENTS.md](MEASUREMENTS.md#h3-repeated-on-v031)); H4 and the mainnet probes were not repeated.
+The original H3, H4 and mainnet probes used v0.1.0. H3 was [repeated on v0.3.1](MEASUREMENTS.md#h3-repeated-on-v031). Consult [the format history](SPEC.md#versions) before decoding an archive. Neither series measured network recovery for the v0.3.2 format.
 
 Environment: LiteSVM 0.18.2 with the Agave 4.3.2 runtime, SBPF v3, v1 transactions ([SIMD-0385](https://github.com/solana-foundation/solana-improvement-documents/blob/main/proposals/0385-transaction-v1.md), active on mainnet-beta since 15 September 2026). Details: [MEASUREMENTS.md](MEASUREMENTS.md).
 
@@ -93,25 +108,25 @@ Environment: LiteSVM 0.18.2 with the Agave 4.3.2 runtime, SBPF v3, v1 transactio
 | H6 | X-Wing encaps + decaps under 5 ms | 0.514 ms p50 native; 0.829 ms p50 WASM (Node.js) | ✅ native |
 | H7 | `ae` mask safe under `seq` reuse | holds by construction; regression test: 0 of 128 pairs leak | ✅ test |
 
-Key numbers: TransferPq data 1,333 B; transfer 204,307 CU, of which 200,000 is the native U128 check; account state 528 B. A Token-2022 confidential transfer in the same environment, with its proofs in the same transaction, takes 238,220 CU, of which 222,800 are native proofs ([MEASUREMENTS.md](MEASUREMENTS.md#token-2022-confidential-transfers)).
+For the ordinary control, TransferPq carries 1,333 bytes of instruction data. A transfer uses 204,307 CU, including 200,000 for the native U128 check. The confidential state takes 528 bytes of a 600-byte mock account. A Token-2022 confidential transfer in the same environment uses 238,220 CU, including 222,800 for native proofs ([comparison](MEASUREMENTS.md#token-2022-confidential-transfers)).
 
 The v0.3.2 local run passed 68 workspace tests, 41 overlapping bootstrap program tests and 39 CU tests. Of 184 mutations, 176 were caught and eight did not compile. The 10,000-sequence state-machine run used the v0.3.1 format and the 72.9 M parser inputs are from v0.1.0. See [scope and gaps](MEASUREMENTS.md#test-strength).
 
 ## Limitations
 
-- **No Token-2022 integration.** Owner, mint and public balance are mock fields of the test account.
-- **No auditor, no confidential fees.** Without a proof about the ciphertext, an auditor's copy of an opening could not be checked on chain. The fee proofs are measured in a separate experiment only.
+- **Mock accounts.** The ordinary program keeps the owner, mint and public balance in the test account. The bridge is a separate adapter. There is no native Token-2022 extension.
+- **Audit and fees.** The ordinary program has neither. In the policy profile, acceptance does not guarantee delivery to the auditor. The percentage tariff discloses both amount and blinding.
 - **Soundness is not post-quantum.** After a discrete-log break, commitments stop binding and range proofs stop being sound.
-- **The receiver needs transaction history.** To move a bucket of credits, the receiver needs the instruction data of every record in it. One unavailable record blocks the whole bucket. The client must authenticate the target snapshot separately. Given its count and digest, the log checks supplied history for integrity, without guaranteeing availability or freshness.
+- **History.** A missing record can block reconstruction in the ordinary profile. A receiver can still process an authenticated suffix with its starting digest. Retained metadata can support exclusion but cannot supply a missing opening. In both cases the wallet must authenticate the snapshot and its freshness.
 - **The sender needs history too.** Keep the signed outgoing opening and anchor material until settlement. The transaction and a wallet key alone need not reconstruct the original random inputs. A migration claim may also require the original receiver key, its version and the link from the Return to the original transaction.
 - **Key distribution is not specified.** The account stores only a hash of the receiver's 1,216-byte encapsulation key. In the devnet runs the sender derived that key from the receiver's secret, which is a test shortcut.
 - **No key rotation.** `ek_version` is set once, at InitAccount.
-- **Griefing.** Anyone can fill a receiver's pending log up to `max_pending` with credits the receiver cannot open. The credits return to the attacker, so the attack costs only fees. The receiver clears at least 26 such credits per transaction (H5), but honest senders see `PendingFull` in the meantime.
+- **Griefing.** Anyone can fill a pending log with unreadable credits. Honest senders then see `PendingFull` until the receiver frees space. The H5 result concerns returns to distinct live sources. It gives no general cleanup rate.
 - **Parked credits have no exit** in the prototype.
 - **H3 is a devnet result**, on v0.1.0 and again on v0.3.1, each time for 200 transfer credits from one sender to a receiver that had not applied before. The v0.3.1 run used one RPC provider, the public one. The mainnet probes test block and transaction availability by slot, not the per-address index that recovery uses.
 - **H4 is undetermined on Helius**, and the public verdict rests on the 31 observed sends of 44.
 - **WASM timing** was measured under Node.js, not in a browser.
-- **Unaudited dependencies.** No independent audit of the specific builds used here is claimed. PedKEM calls X-Wing's derandomized encapsulation through the crates' `hazmat` API, with coins from a keyed PRF over fresh randomness. FIPS 203 reserves the underlying derandomized ML-KEM interface for testing; the argument for this use is in [DESIGN.md](DESIGN.md#56-hedged-encapsulation-and-fips-203).
+- **Encapsulation.** The default client uses the derandomized `hazmat` interface ([rationale](DESIGN.md#56-hedged-encapsulation-and-fips-203)). The [randomized client](RANDOMIZED.md) relies on a fresh independent draw. No independent audit of these specific builds or certification is claimed.
 - **Proof sketches only.** The security argument in [DESIGN.md](DESIGN.md) consists of proof sketches under stated assumptions. It has not been peer reviewed.
 
 ## Repository
@@ -129,7 +144,7 @@ The v0.3.2 local run passed 68 workspace tests, 41 overlapping bootstrap program
 
 ## Reproduce
 
-For the release binaries, run `bash scripts/elf.sh` on a clean Linux checkout with Git and Docker. It builds the committed sources twice and checks both ordinary and bootstrap hashes. The test commands below use Linux x86-64. You need `bash`, `curl`, `git`, a C toolchain, `python3`, and network access: `setup` installs `rustup` if it is missing, and `cu` downloads the pinned Agave release and the SBF platform tools on first run. Toolchain versions are pinned in [`Cargo.toml`](Cargo.toml) under `[workspace.metadata.pedx]` and `[workspace.metadata.solana]`.
+For the ordinary, bootstrap and four optional program binaries, run `bash scripts/elf.sh` on a clean Linux checkout with Git and Docker. It builds each variant twice from committed sources and verifies the checksums. The test commands below use Linux x86-64. You need `bash`, `curl`, `git`, a C toolchain, `python3`, and network access: `setup` installs `rustup` if it is missing, and `cu` downloads the pinned Agave release and the SBF platform tools on first run. Toolchain versions are pinned in [`Cargo.toml`](Cargo.toml) under `[workspace.metadata.pedx]` and `[workspace.metadata.solana]`.
 
 ```bash
 bash scripts/check.sh setup        # pinned Rust with rustfmt and clippy
@@ -148,7 +163,18 @@ Run `cu` before `properties`: the property tests load the SBF binary that `cu` b
 
 A step passes when it exits with status 0. `cu` checks the listed PedKEM regression rows exactly against [`pedx-tests/baselines`](pedx-tests/baselines). The Token-2022 comparison prints its measurements. Timings depend on the host. ELF hashes require the fixed toolchain, registry path and clean directories.
 
-Further steps:
+### Optional program profiles
+
+Follow [PROFILES.md](PROFILES.md) to prepare the pinned control and toolchains. Run these commands from the repository root.
+
+```bash
+bash scripts/reproduce-profiles.sh
+bash scripts/clean-profiles.sh
+```
+
+The replay places observations and tables under `target/profile-logs/`. The second command compares two builds per program profile and saves the binaries under `target/double/`. Keep generated keypair files and other local build products private.
+
+### Additional checks
 
 ```bash
 # devnet client: build and unit tests (separate workspace, not run by check.sh)
@@ -160,6 +186,7 @@ cargo +1.97.1 run --locked --release --manifest-path devnet/client/Cargo.toml --
 # re-derive every test-vector value from SPEC.md alone, in Python
 pip install cryptography==50.0.1
 python3 -I scripts/verify-spec.py .
+python3 -I scripts/verify-audit.py
 
 # mutation suites (slow)
 bash scripts/mutations.sh setup
@@ -171,7 +198,8 @@ The WASM benchmark commands are in [`xwing-wasm.yml`](.github/workflows/xwing-wa
 ## Documents
 
 - [SPEC.md](SPEC.md): key derivation, credit and balance formats, hash log, instructions, account layout, error codes.
-- [MEASUREMENTS.md](MEASUREMENTS.md): every measurement and how it was taken.
+- [MEASUREMENTS.md](MEASUREMENTS.md) records the control and historical measurements.
+- [PROFILES.md](PROFILES.md) covers the local experiments and their assumptions.
 - [devnet/PROTOCOL.md](devnet/PROTOCOL.md): method for H3 and H4 on devnet and for the read-only mainnet probes.
 - [data/README.md](data/README.md): raw run outputs.
 - [pedx-core/vectors/README.md](pedx-core/vectors/README.md): test vectors and their sources.
