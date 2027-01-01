@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2027-01-01)
 
 The ordinary program retains the v0.3.2 credit and account formats.
 Wallets with exhaustive matches on `CreditError` need to handle

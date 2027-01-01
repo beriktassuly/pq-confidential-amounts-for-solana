@@ -487,7 +487,7 @@ The protocol label `pedx1` is the same in every release. A release is identified
 | `v0.3.0` | the formats of that release |
 | `v0.3.1` | archived [devnet H3](data/devnet-v0.3.1) format |
 | `v0.3.2` | base formats used by this document |
-| 0.4.0 (unreleased) | same base credit bytes and account layout, checked client preparation and separate opt-in profiles |
+| `v0.4.0` | same base credit bytes and account layout, checked client preparation and separate opt-in profiles |
 
 The registered client methods compare receiver state before requesting entropy. The randomized method `RootKeys::encrypt_registered_credit_randomized` also requests a separate encapsulation draw. Downstream exhaustive matches on `CreditError` must account for `RegistrationMismatch` and `EncapsulationEntropy`. The first indicates a failed snapshot comparison and the second a failed encapsulation draw.
 
